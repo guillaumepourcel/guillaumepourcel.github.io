@@ -414,6 +414,16 @@ footer.sticky-bottom {
           color: var(--global-theme-color) !important;
           border: 1px solid var(--global-theme-color);
         }
+        &.preview-col {
+          height: auto;
+        }
+        img.preview {
+          display: block;
+          width: 100%;
+          margin-top: 0.5rem;
+          padding: 0.25rem;
+          background-color: white;
+        }
       }
       .title {
         font-weight: bolder;
