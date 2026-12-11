@@ -16,23 +16,25 @@ nav: true
 <style>
 .echo-lede { max-width: 80ch; }
 .echo-frame { border-radius: 16px; overflow: hidden; background: #EAE6F3; margin: 12px 0 8px; }
-/* wide screens: the frame is as tall as the animation, up to the window's height (the script below sets it) */
-#echo-live { display: block; width: 100%; height: clamp(600px, calc(100vh - 70px), 1070px); border: 0; }
+/* wide screens: the frame is as tall as the animation, up to the window's height between the fixed navbar and footer (the script below sets it) */
+#echo-live { display: block; width: 100%; height: clamp(600px, calc(100vh - 100px), 1070px); border: 0; }
 .echo-links { font-size: 0.95em; }
 </style>
 
 <script>
 /* The frame takes the animation's height. Wide screens (over 1000 px): at most the window's height, so the play
-   controls, pinned to the bottom of the animation, stay in view; the frame scrolls inside if the window is shorter.
+   controls, pinned to the bottom of the animation, stay in view between the site's fixed navbar and footer; the frame
+   scrolls inside if the window is shorter.
    Narrow screens: the animation stacks its panels, and the frame takes their full height. */
 (function () {
   var f = document.getElementById('echo-live');
+  function bar(sel) { var e = document.querySelector(sel); return e ? e.offsetHeight : 0; }
   function fit() {
     try {
       var d = f.contentDocument;
       if (!d || !d.documentElement) return;
       var h = d.documentElement.scrollHeight;
-      if (f.clientWidth > 1000) h = Math.min(h, Math.max(600, window.innerHeight - 70));
+      if (f.clientWidth > 1000) h = Math.min(h, Math.max(600, window.innerHeight - bar('.navbar.fixed-top') - bar('footer.fixed-bottom') - 8));
       f.style.height = h + 'px';
     } catch (e) { /* another origin: keep the CSS height */ }
   }
