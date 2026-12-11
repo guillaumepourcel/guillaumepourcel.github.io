@@ -1,5 +1,7 @@
-/* HEL echo animation: one time cursor drives the network, the synapse zoom and the traces.
-   Reads only the HELSim interface of SPEC.md. */
+/* HEL echo animation, the learning part on its own (tutorial/learning/; a copy of ../main/ui/app.js, changed here only):
+   one time cursor drives the network, where the output is compared with its target and fed back through the gain eps,
+   and one synapse card: its two phase planes, and between them pre x post, the trace and the contrastive trace against
+   BPTT over [0, 2T]. Reads only the HELSim interface of SPEC.md. Also served by the website at echo/live/ (a copy). */
 (() => {
 'use strict';
 const $ = id => document.getElementById(id);
@@ -18,6 +20,7 @@ let dirty = true;
 
 /* ---------- small helpers ---------- */
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const fx = (v, d) => (Math.abs(v) < 0.5 * 10 ** -d ? 0 : v).toFixed(d);   // no "-0.000" in readouts
 const ease = p => p < 0.5 ? 2 * p * p : 1 - ((-2 * p + 2) ** 2) / 2;
 function rgbA(r) { const t = clamp(r, -1, 1), a = t < 0 ? C.neg : C.pos, w = Math.abs(t); return a.map((c, k) => Math.round(C.mid[k] + (c - C.mid[k]) * w)); }
 function rgb(r) { return `rgb(${rgbA(r).join(',')})`; }
@@ -36,25 +39,35 @@ function layer(W, H, d) {
   const ctx = c.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
   return { c, ctx };
 }
-/* math-ish text on canvas: "_" starts a subscript run; single letters and Greek are italic */
+/* math-ish text on canvas: "_" starts a subscript run, "^" a superscript run (stacked over a subscript just before it,
+   as for integral limits); single letters and Greek are italic */
 function mtext(ctx, s, x, y, o = {}) {
   const size = o.size || 14, col = o.color || C.ink, wt = o.weight || 400, al = o.align || 'left';
   const toks = [];
   for (let i = 0; i < s.length;) {
-    if (s[i] === '_') { let j = i + 1; while (j < s.length && /[A-Za-z0-9]/.test(s[j])) j++; toks.push({ t: s.slice(i + 1, j), sub: 1 }); i = j; continue; }
+    if (s[i] === '_' || s[i] === '^') { let j = i + 1; while (j < s.length && /[A-Za-z0-9]/.test(s[j])) j++; const t = s.slice(i + 1, j); toks.push({ t, [s[i] === '_' ? 'sub' : 'sup']: 1, it: /^[A-Za-z]$/.test(t) }); i = j; continue; }
     if (/[A-Za-zρεΔ]/.test(s[i])) { let j = i; while (j < s.length && /[A-Za-zρεΔ]/.test(s[j])) j++; const w = s.slice(i, j); toks.push({ t: w, it: w.length === 1 && w !== 'Δ' }); i = j; continue; }
-    let j = i; while (j < s.length && !/[A-Za-zρεΔ_]/.test(s[j])) j++; toks.push({ t: s.slice(i, j) }); i = j;
+    if (s[i] === '∫') { toks.push({ t: '∫', big: 1 }); i++; continue; }   // a larger sign, its limits set lower and higher
+    let j = i; while (j < s.length && !/[A-Za-zρεΔ_^∫]/.test(s[j])) j++; toks.push({ t: s.slice(i, j) }); i = j;
   }
-  const f = k => `${k.it ? 'italic ' : ''}${wt} ${k.sub ? Math.round(size * 0.72) : size}px ${/∝/.test(k.t) ? "'STIX Two Math', 'Cambria Math', 'Times New Roman', serif" : FONT}`;
-  let w = 0; for (const k of toks) { ctx.font = f(k); w += ctx.measureText(k.t).width; }
-  if (o.measure) return w;
-  let cx = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x;
-  ctx.fillStyle = col; ctx.textAlign = 'left'; ctx.textBaseline = o.base || 'middle';
+  toks.forEach((k, n) => { if ((k.sub || k.sup) && (toks[n - 1]?.big || toks[n - 2]?.big)) k.lim = 1; });
+  const f = k => `${k.it ? 'italic ' : ''}${k.big ? 400 : wt} ${k.big ? Math.round(size * 1.45) : k.sub || k.sup ? Math.round(size * 0.72) : size}px ${/[∝∫]/.test(k.t) ? "'STIX Two Math', 'Cambria Math', 'Times New Roman', serif" : FONT}`;
+  // x offset of each token; a superscript right after a subscript starts where the subscript started
+  let w = 0, s0 = 0, s1 = 0, prevSub = false; const xs = [];
   for (const k of toks) {
-    ctx.font = f(k); const yy = y + (k.sub ? size * 0.28 : 0);
-    if (o.halo) { ctx.strokeStyle = o.halo; ctx.lineWidth = 4; ctx.lineJoin = 'round'; ctx.strokeText(k.t, cx, yy); }
-    ctx.fillText(k.t, cx, yy); cx += ctx.measureText(k.t).width;
+    ctx.font = f(k); const tw = ctx.measureText(k.t).width;
+    if (k.sup && prevSub) { xs.push(s0); w = Math.max(s1, s0 + tw) + (k.lim ? size * 0.12 : 0); }
+    else { xs.push(w); if (k.sub) { s0 = w; s1 = w + tw; } w += tw; }
+    prevSub = !!k.sub;
   }
+  if (o.measure) return w;
+  const cx = al === 'center' ? x - w / 2 : al === 'right' ? x - w : x;
+  ctx.fillStyle = col; ctx.textAlign = 'left'; ctx.textBaseline = o.base || 'middle';
+  toks.forEach((k, n) => {
+    ctx.font = f(k); const yy = y + (k.sub ? size * (k.lim ? 0.52 : 0.3) : k.sup ? -size * (k.lim ? 0.55 : 0.38) : 0);
+    if (o.halo) { ctx.strokeStyle = o.halo; ctx.lineWidth = 4; ctx.lineJoin = 'round'; ctx.strokeText(k.t, cx + xs[n], yy); }
+    ctx.fillText(k.t, cx + xs[n], yy);
+  });
   return w;
 }
 function polyline(ctx, pts) { ctx.beginPath(); pts.forEach((p, k) => k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); }
@@ -127,23 +140,17 @@ function build(eps) {
   $('scrub').max = nF - 1;
   $('epsv').innerHTML = epsOn !== null ? `<i>ε</i> = ${+epsOn.toFixed(2)}` : '';
   const wij = `<i>W</i><sub>${lab(pi)}${lab(pj)}</sub>`, oo = P.outs.map(lab).join(', ');
-  $('zoomTitle').innerHTML = `Zoom on the hidden–hidden synapse ${wij}`;
-  $('capNet').innerHTML = `<i>x<sub>k</sub></i> drives input neuron <i>k</i>; only the output is nudged; the zoomed synapse ${wij} is hidden–hidden, so its error arrives only through <i>W</i>.`;
-  P.dw = `${(S.updateSign ?? 1) < 0 ? '−' : ''}ΔW_${lab(pi)}${lab(pj)}`;
-  $('capTr').innerHTML = `The output (top) is pulled toward its target in the echo. The synapse ${(S.traceSign ?? 1) < 0 ? 'subtracts' : 'adds'} <i>ρ</i>(<i>u</i><sub>${lab(pi)}</sub>) <i>ρ</i>(<i>u</i><sub>${lab(pj)}</sub>) ${(S.traceSign ?? 1) < 0 ? 'from' : 'to'} its trace during inference and ${(S.traceSign ?? 1) < 0 ? 'adds' : 'subtracts'} it during the echo: back to 0 in the free echo, <span class="m">∝</span> ${(S.updateSign ?? 1) < 0 ? '−' : ''}Δ${wij} with the nudge (the weight update).`;
-  // the card plots dL/dW; the trace ends at a ~ -updateSign eps dL/dW (sim.js), i.e. proportional to updateSign ΔW
-  if ($('capCos')) $('capCos').innerHTML = `Δ${wij} = −<i>η</i> ∂<i>L</i>/∂${wij}, so the trace ends with the ${(S.updateSign ?? 1) < 0 ? 'same' : 'opposite'} sign.`;
-  $('cNet').setAttribute('aria-label', `Network: input neurons ${P.inputs.map(lab).join(', ')} on the left, each driven by one input tape; hidden neurons ${P.hidden.map(lab).join(', ')} in the middle; output neuron ${oo} on the right with its target.`);
-  // HEL vs BPTT card: grey while the BPTT norm is under 1% of its final value; range of the zoomed synapse's row
-  const fin = S.bpttRunNorm ? S.bpttRunNorm[nF - 1] : 0;
-  P.gEnd = fF + 1; if (fin) while (P.gEnd < nF - 1 && !(S.bpttRunNorm[P.gEnd] >= 0.01 * fin)) P.gEnd++;
-  P.syn = null;
-  if (S.helRunSyn && S.bpttRunSyn) {
-    let lo = 0, hi = 0;
-    for (let f = fF; f < nF; f++) for (const a of [S.helRunSyn, S.bpttRunSyn]) { const v = a[f]; if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
-    const pad = 0.12 * (hi - lo || 0.01); P.syn = { lo: lo - pad, hi: hi + pad };
-  }
-  netGeom = null; trLayers = null; dirty = true; layoutLens();
+  const ns = (S.nudgeSign ?? 1) < 0 ? -1 : 1, ts = (S.traceSign ?? 1) < 0 ? -1 : 1, us = (S.updateSign ?? 1) < 0 ? -1 : 1;
+  const ou = P.outs.length === 1 ? `<i>u</i><sub>${oo}</sub>` : '<i>u<sub>o</sub></i>';
+  P.ns = ns;
+  $('zoomTitle').innerHTML = `Synapse ${wij}: zoom, trace and gradient`;
+  $('subNudge').textContent = ns > 0 ? 'nudged toward its target' : 'nudged away from its target';
+  $('legNudge').innerHTML = `nudge: the output is compared with its target <i>y</i> and fed back as ${ns > 0 ? '−' : '+'}<i>ε</i>(<i>u</i> − <i>y</i>)`;
+  $('capNet').innerHTML = `<i>x<sub>k</sub></i> drives input neuron <i>k</i>. In the echo the output ${ou} is compared with its target <i>y</i>, and the error is fed back to it alone as the weak force ${ns > 0 ? '−' : '+'}<i>ε</i>(${ou} − <i>y</i>)${epsOn !== null ? `, <i>ε</i> = ${+epsOn.toFixed(2)}` : ''}. The zoomed synapse ${wij} is hidden–hidden: the error reaches it only through <i>W</i>.`;
+  P.dw = `${us < 0 ? '−' : ''}ΔW_${lab(pi)}${lab(pj)}`;
+  $('capSyn').innerHTML = `Each neuron is an oscillator (<i>u</i>, <i>v</i>); the flip mirrors its phase plane, and the free echo runs back along the mirrored path. The synapse integrates pre × post into its trace, <i>a</i><sub>${lab(pi)}${lab(pj)}</sub>(<i>t</i>) = ∫<sub>0</sub><sup><i>t</i></sup> <i>s</i> <i>ρ</i>(<i>u</i><sub>${lab(pi)}</sub>) <i>ρ</i>(<i>u</i><sub>${lab(pj)}</sub>) d<i>t</i>′, with <i>s</i> = ${ts > 0 ? '+' : '−'}1 during inference and ${ts > 0 ? '−' : '+'}1 during the echo: the free echo (dotted) brings it back to 0, the nudged echo ends <span class="m">∝</span> ${us < 0 ? '−' : ''}Δ${wij}. The bottom row is the contrastive trace <i>a</i> − <i>a</i><sup>0</sup>, nudged minus free echo: it starts at 0 at the flip, follows step by step the BPTT gradient of the same last stretch of inference (scaled by ${us > 0 ? '−' : ''}<i>ε</i>), and at 2<i>T</i> it is the trace's end value, ${us > 0 ? '−' : ''}<i>ε</i> ∂<i>L</i>/∂${wij} to first order in <i>ε</i>.`;
+  $('cNet').setAttribute('aria-label', `Network: input neurons ${P.inputs.map(lab).join(', ')} on the left, each driven by one input tape; hidden neurons ${P.hidden.map(lab).join(', ')} in the middle; output neuron ${oo} on the right, compared with its target and fed back through the gain epsilon.`);
+  netGeom = null; synL = null; dirty = true; layoutLens();
 }
 
 /* ---------- network ---------- */
@@ -166,21 +173,34 @@ const isPair = (i, j) => (i === P.pi && j === P.pj) || (i === P.pj && j === P.pi
 function netLayout(W, H) {
   const N = P.N, K = P.K, no = P.outs.length, pad = 14, horiz = W >= 1.3 * H && W >= 560;
   const r = clamp(Math.min(W * 0.5, H) * 0.058, 11, 19), bow = 2.4 * r;
-  const pos = new Array(N), tapes = [], ttapes = [];
+  const pos = new Array(N), tapes = [], ttapes = [], loops = [];
   let hb;
   if (horiz) {          // tapes in a column on the left, target tape(s) on the right
     const y0 = 32, y1 = H - 22, cy = (y0 + y1) / 2, tw = clamp(W * 0.12, 92, 168);
     const th = clamp((y1 - y0 - (K - 1) * 24) / K, 26, 58), sp = K > 1 ? Math.min((y1 - y0 - th) / (K - 1), th + 36) : 0;
     spread(K, cy, sp).forEach((y, k) => { tapes.push({ x: pad, y: y - th / 2, w: tw, h: th }); pos[P.inputs[k]] = [pad + tw + 34 + r + bow * bowq(k, K), y]; });
-    const xo = W - pad - tw - 34 - r;
-    spread(no, cy, sp).forEach((y, m) => { ttapes.push({ x: W - pad - tw, y: y - th / 2, w: tw, h: th }); pos[P.outs[m]] = [xo - bow * bowq(m, no), y]; });
+    // between the output and its target tape: the feedback loop (compare with y, gain eps, back into the output)
+    const lw = clamp(W * 0.085, 118, 168), xo = W - pad - tw - lw - r;
+    spread(no, cy, sp).forEach((y, m) => {
+      const T = { x: W - pad - tw, y: y - th / 2, w: tw, h: th }, x = xo - bow * bowq(m, no);
+      ttapes.push(T); pos[P.outs[m]] = [x, y];
+      const c = [x + r + 0.58 * (T.x - x - r), y], dy = r + 30;
+      loops.push({ o: P.outs[m], horiz: true, c, R: 11, g: [(x + c[0]) / 2, y + dy], dy, T,
+        boxes: [{ x: x + r + 2, y: y - 16, w: T.x - x - r - 2, h: 32 }, { x: x - 8, y: y + r + 2, w: c[0] + 20 - x, h: dy - r + 26 }] });
+    });
     const xin = Math.max(...P.inputs.map(n => pos[n][0]));
     hb = { x0: xin + 3 * r, x1: xo - 3 * r, y0: y0 - 4, y1 };
   } else {              // tapes in a row on top, target tape(s) at the bottom
     const cx = W / 2, gap = 12, tw = Math.min(168, (W - 2 * pad - (K - 1) * gap) / K), th = clamp(H * 0.08, 32, 50), ty = 28;
     spread(K, cx, tw + gap).forEach((x, k) => { tapes.push({ x: x - tw / 2, y: ty, w: tw, h: th }); pos[P.inputs[k]] = [x, ty + th + 30 + r + bow * bowq(k, K)]; });
-    const ow = Math.min(168, tw * 1.3), oy = H - pad - th - 16;
-    spread(no, cx, ow + gap).forEach((x, m) => { ttapes.push({ x: x - ow / 2, y: oy, w: ow, h: th }); pos[P.outs[m]] = [x, oy - 30 - r]; });
+    const ow = Math.min(168, tw * 1.3), oy = H - pad - th - 22, lv = 78;
+    spread(no, cx, ow + gap).forEach((x, m) => {
+      const T = { x: x - ow / 2, y: oy, w: ow, h: th }, yn = oy - lv - r;
+      ttapes.push(T); pos[P.outs[m]] = [x, yn];
+      const c = [x, yn + r + 0.5 * lv], dx = r + 46;
+      loops.push({ o: P.outs[m], horiz: false, c, R: 11, g: [x + dx, (yn + c[1]) / 2], dx, T,
+        boxes: [{ x: x - 16, y: yn + r + 2, w: 32, h: oy - yn - r - 2 }, { x: x + r + 2, y: yn - 14, w: dx + 24, h: c[1] - yn + 26 }] });
+    });
     const yin = Math.max(...P.inputs.map(n => pos[n][1])), yo = Math.min(...P.outs.map(n => pos[n][1]));
     hb = { x0: pad + r, x1: W - pad - r, y0: yin + 2 * r, y1: yo - 2.5 * r };
   }
@@ -212,13 +232,13 @@ function netLayout(W, H) {
   }
   pos[P.zl] = [best.px - d, best.py]; pos[P.zr] = [best.px + d, best.py];
   const lens = { x: best.px, y: best.py, hl: d + lensH, h: lensH, bx: best.px, by: best.py + lensH };
-  const G = { horiz, r, pos, tapes, ttapes, lens, W, H };
+  const G = { horiz, r, pos, tapes, ttapes, loops, lens, W, H };
   G.ctrl = routeEdges(G);
   return G;
 }
 function routeEdges(G) {
   const N = P.N, { pos, r, lens } = G, nodeR = r + 9, capR = lens.h + 5, pa = pos[P.pi], pb = pos[P.pj], ctrl = {};
-  const boxes = [...G.tapes, ...G.ttapes];
+  const boxes = [...G.tapes, ...G.ttapes, ...G.loops.flatMap(l => l.boxes)];
   for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) {
     if (isPair(i, j)) continue;
     const a = pos[i], b = pos[j], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
@@ -307,10 +327,8 @@ function drawNet() {
   // target tape(s): the output's own inference run and its target, read backward in the echo, where the nudge pulls u toward y
   P.outs.forEach((o, m) => {
     const T = G.ttapes[m], p = G.pos[o], lo = P.oLo[o], hi = P.oHi[o];
-    const nudging = echo && P.on, mag = nudging ? Math.abs(P.nudgeAt(f, o)) / P.nMax : 0;
-    const [ax, ay] = G.horiz ? [T.x - 4, T.y + T.h / 2] : [T.x + T.w / 2, T.y - 4];
-    if (nudging) arrowTo(ctx, ax, ay, p[0], p[1], r + 11, C.echo, 1.4 + 3.2 * mag);
-    else { ctx.strokeStyle = C.zero; ctx.lineWidth = 1.2; ctx.setLineDash([2, 4]); ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(p[0] + (ax - p[0]) * (r + 10) / Math.hypot(ax - p[0], ay - p[1]), p[1] + (ay - p[1]) * (r + 10) / Math.hypot(ax - p[0], ay - p[1])); ctx.stroke(); ctx.setLineDash([]); }
+    const nudging = echo && P.on;
+    drawLoop(ctx, G, G.loops[m], f, echo);
     tapeBox(ctx, T);
     const X = q => T.x + 4 + (T.w - 8) * q / P.fF, Y = v => T.y + T.h - 4 - (T.h - 8) * (v - lo) / (hi - lo);
     ctx.strokeStyle = C.ink; ctx.globalAlpha = 0.5; ctx.lineWidth = 1.2; ctx.beginPath();
@@ -362,7 +380,58 @@ function drawNet() {
     // the neuron's number inside it; "out" next to the output
     ctx.fillStyle = lum(fc) < 0.5 ? '#FFFFFF' : C.ink; ctx.font = `700 ${Math.round(clamp(r * 0.72, 10, 14))}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(String(lab(i)), x, y + 1);
-    if (P.out.has(i)) { const o = { size: 13, color: C.muted, weight: 600, halo: '#FFFFFF' }; if (G.horiz) mtext(ctx, 'output', x, y + r + 20, { ...o, align: 'center' }); else mtext(ctx, 'output', x + r + 12, y, o); }
+    if (P.out.has(i)) { const o = { size: 13, color: C.muted, weight: 600, halo: '#FFFFFF' }; if (G.horiz) mtext(ctx, 'output', x, y - r - 20, { ...o, align: 'center' }); else mtext(ctx, 'output', x - r - 14, y, { ...o, align: 'right' }); }
+  }
+}
+
+/* the nudge as a feedback loop: the output u is compared with its target y (read backward in the echo), and the error
+   comes back to the output alone through the gain eps, as the force -nudgeSign eps (u - y). Off during inference. */
+function drawLoop(ctx, G, L, f, echo) {
+  const o = L.o, p = G.pos[o], r = G.r, on = echo && P.on, [cx, cy] = L.c, R = L.R, T = L.T;
+  const mag = on ? Math.abs(P.nudgeAt(f, o)) / P.nMax : 0, col = on ? C.echo : C.zero, lw = on ? 1.6 + 3 * mag : 1.3;
+  const y = P.yAt(f, o), u = U(f, o, 0), live = on && Number.isFinite(y);
+  const lab0 = { size: 13, halo: '#FFFFFF' }, oL = lab(o);
+  // u into the comparator, y from the tape into it
+  if (L.horiz) {
+    arrowTo(ctx, p[0] + r + 3, cy, cx, cy, R + 2, on ? C.ink : C.muted, 1.5);
+    arrowTo(ctx, T.x - 3, cy, cx, cy, R + 2, on ? C.echo : C.muted, 1.5, on ? [] : [4, 3]);
+    mtext(ctx, `u_${oL}`, (p[0] + r + cx - R) / 2, cy - 11, { ...lab0, color: C.ink, align: 'center' });
+    mtext(ctx, 'y', (cx + R + T.x) / 2, cy - 11, { ...lab0, color: on ? C.echo : C.muted, align: 'center' });
+    mtext(ctx, '+', cx - R - 7, cy + 11, { size: 13, color: C.ink, weight: 700, align: 'center' });
+    mtext(ctx, '−', cx + R + 7, cy + 11, { size: 13, color: C.ink, weight: 700, align: 'center' });
+  } else {
+    arrowTo(ctx, p[0], p[1] + r + 3, cx, cy, R + 2, on ? C.ink : C.muted, 1.5);
+    arrowTo(ctx, cx, T.y - 3, cx, cy, R + 2, on ? C.echo : C.muted, 1.5, on ? [] : [4, 3]);
+    mtext(ctx, `u_${oL}`, cx - 9, (p[1] + r + cy - R) / 2, { ...lab0, color: C.ink, align: 'right' });
+    mtext(ctx, 'y', cx - 9, (cy + R + T.y) / 2, { ...lab0, color: on ? C.echo : C.muted, align: 'right' });
+    mtext(ctx, '+', cx + 9, cy - R - 7, { size: 13, color: C.ink, weight: 700 });
+    mtext(ctx, '−', cx + 9, cy + R + 8, { size: 13, color: C.ink, weight: 700 });
+  }
+  // the return path: comparator -> gain -> back into the output
+  ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.lineJoin = 'round'; ctx.setLineDash(on ? [] : [5, 4]);
+  ctx.beginPath();
+  let tip;
+  if (L.horiz) { ctx.moveTo(cx, cy + R); ctx.lineTo(cx, cy + L.dy); ctx.lineTo(p[0], cy + L.dy); ctx.lineTo(p[0], p[1] + r + 12); tip = [p[0], p[1] + r + 12, p[0], p[1] + r + 2]; }
+  else { ctx.moveTo(cx + R, cy); ctx.lineTo(cx + L.dx, cy); ctx.lineTo(cx + L.dx, p[1]); ctx.lineTo(p[0] + r + 12, p[1]); tip = [p[0] + r + 12, p[1], p[0] + r + 2, p[1]]; }
+  ctx.stroke(); ctx.setLineDash([]);
+  arrowTo(ctx, tip[0], tip[1], tip[2], tip[3], 0, col, lw);
+  // the comparator
+  ctx.beginPath(); ctx.arc(cx, cy, R, 0, 2 * Math.PI); ctx.fillStyle = on ? '#FFE8EF' : '#FFFFFF'; ctx.fill();
+  ctx.strokeStyle = on ? C.echo : C.ink; ctx.lineWidth = 1.6; ctx.stroke();
+  ctx.strokeStyle = on ? C.echo : C.ink; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(cx - 5, cy); ctx.lineTo(cx + 5, cy); ctx.moveTo(cx, cy - 5); ctx.lineTo(cx, cy + 5); ctx.stroke();
+  // the gain
+  const gs = `${P.ns > 0 ? '−' : '+'}ε`, gw = mtext(ctx, gs, 0, 0, { size: 14, weight: 700, measure: 1 }) + 16, [gx, gy] = L.g;
+  ctx.beginPath(); ctx.roundRect(gx - gw / 2, gy - 12, gw, 24, 6); ctx.fillStyle = on ? C.echo : '#F6F4FB'; ctx.fill();
+  ctx.strokeStyle = on ? C.echo : C.zero; ctx.lineWidth = 1.4; ctx.stroke();
+  mtext(ctx, gs, gx, gy + 1, { size: 14, weight: 700, color: on ? '#FFFFFF' : C.ink, align: 'center' });
+  // what flows: the error and the force, or why nothing does
+  const force = live ? -P.ns * P.nudgeAt(f, o) : 0, err = live ? u - y : 0;
+  const txt = live ? [`u − y = ${err.toFixed(2)}`, `force ${force.toFixed(2)}`] : !echo ? ['off during inference'] : P.on ? ['no target here'] : ['nudge off (ε = 0)'];
+  const tcol = live ? C.echo : C.muted;
+  if (L.horiz) {
+    mtext(ctx, txt.join('   '), gx, gy + 24, { size: 12.5, color: tcol, weight: 600, align: 'center', halo: '#FFFFFF' });
+  } else {
+    txt.forEach((t, k) => mtext(ctx, t, gx + gw / 2 + 6, gy - 8 + 16 * k, { size: 12.5, color: tcol, weight: 600, halo: '#FFFFFF' }));
   }
 }
 
@@ -376,31 +445,152 @@ function layoutLens() {
   svg.innerHTML = `<path d="M${sx} ${sy} C${sx} ${sy + k} ${ex} ${ey - k} ${ex} ${ey}" fill="none" stroke="${C.accent}" stroke-width="2" stroke-dasharray="5 4"/><circle cx="${ex}" cy="${ey}" r="4.5" fill="${C.accent}"/>`;
 }
 
-/* ---------- synapse zoom ---------- */
-let zoomGeom = null;
-function drawZoom() {
-  const { ctx, W, H } = fit($('cZoom'));
-  ctx.clearRect(0, 0, W, H);
-  const wide = W >= 1.5 * H, pad = 14;
-  let A, B, Sy;
+/* ---------- one synapse: the two phase planes, and between them the synapse over time ---------- */
+/* Rows on one time axis [0, 2T]: pre x post, the synaptic trace a, and the contrastive trace a - a0 (nudged minus free
+   echo) for this synapse alone, over the echo: 0 at T, a(2T) at 2T. It is set against BPTT in trace units,
+   -updateSign eps x the BPTT gradient of the same last stretch of inference (sim.bpttRunSyn), and the exact end value
+   -updateSign eps dL/dW_ij; a(2T) = -updateSign eps dL/dW_ij + O(eps^2) (sim.js). */
+let zoomGeom = null, synL = null;
+const narrowView = matchMedia('(max-width:1000px)');
+function zoomLayout(W, H) {
+  // side by side whenever the page is in its grid (laptop), or the card is wide enough; else planes on top
+  const pad = 14, wide = W >= 900 || !narrowView.matches;
+  let A, B, M, yS;
   if (wide) {
-    const side = Math.min(H - 2 * pad - 22, (W - 210 - 2 * pad - 32) / 2);
-    const synW = clamp(W - 2 * side - 2 * pad - 32, 210, 480), x0 = (W - 2 * side - synW - 32) / 2;
-    const top = pad + 22 + (H - 2 * pad - 22 - side) / 2;
-    A = { x: x0, y: top, s: side }; B = { x: x0 + side + 32 + synW, y: top, s: side };
-    Sy = { x: A.x + side + 16, y: top, w: synW, h: side };
+    const s = Math.min(H - 2 * pad - 24, W * 0.2), top = pad + 24 + Math.max(0, (H - 2 * pad - 24 - s) / 2);
+    A = { x: pad + 4, y: top, s }; B = { x: W - pad - 4 - s, y: top, s };
+    M = { x0: A.x + s + 34, x1: B.x - 26 };
+    yS = pad + 44;
   } else {
-    const side = Math.min((W - 3 * pad) / 2, H * 0.52);
-    A = { x: pad, y: pad + 22, s: side }; B = { x: W - pad - side, y: pad + 22, s: side };
-    Sy = { x: pad, y: A.y + side + 14, w: W - 2 * pad, h: H - (A.y + side + 14) - pad };
+    const s = Math.min((W - 3 * pad) / 2, 300);
+    A = { x: pad, y: pad + 24, s }; B = { x: W - pad - s, y: pad + 24, s };
+    M = { x0: pad, x1: W - pad };
+    yS = A.y + s + 48;
   }
-  // the lens connector ends just above the W label of the synapse glyph (see drawSyn)
-  const wx = wide ? (A.x + A.s + B.x) / 2 : Sy.x + Sy.w / 2, wy = (wide ? A.y + A.s * 0.2 : Sy.y + 16) - 44;
+  return { wide, pad, A, B, M, yS, rTop: yS + 54, rBot: H - pad - 20, W, H };
+}
+/* height the synapse card's figure needs when the page stacks (narrow screens) */
+function zoomNeed(W) {
+  if (W >= 900) return 440;
+  const s = Math.min((W - 42) / 2, 300);
+  return Math.round(14 + 24 + s + 48 + 54 + 3 * 96 + 2 * 14 + 20 + 14);
+}
+function synRows() {
+  const i = lab(P.pi), j = lab(P.pj), us = (S.updateSign ?? 1) < 0 ? -1 : 1;
+  const kB = P.on && S.eps ? -us * S.eps : 0;
+  return [
+    { key: 'pp', lab: 'pre × post', sub: `ρ(u_${i}) ρ(u_${j})`, wt: 0.9, lw: 1.8, fill: 1,
+      inf: f => S.pp[f], ech: f => S.pp[f], free: f => S.pp0[f] },
+    { key: 'acc', lab: 'synaptic trace', sub: `a_${i}${j}(t)`, wt: 1.05, lw: 2.6,
+      inf: f => S.acc[f], ech: f => S.acc[f], free: f => S.acc0[f] },
+    // the contrastive trace, in trace units; BPTT scaled into the same units by k = -updateSign eps (none without the nudge)
+    { key: 'hel', lab: 'contrastive trace', sub: 'a − a⁰ vs BPTT', wt: 1.05, lw: 2.6, echoOnly: 1,
+      ech: f => S.acc[f] - S.acc0[f], bptt: f => kB ? kB * S.bpttRunSyn[f] : NaN,
+      grad: kB ? kB * S.bpttRunSyn[P.nF - 1] : NaN, us },
+  ];
+}
+function synGeom(W, H) {
+  const g = zoomLayout(W, H), rows = synRows(), gap = 14, mc = document.createElement('canvas').getContext('2d');
+  g.labW = Math.max(...rows.map(r => Math.max(mtext(mc, r.lab, 0, 0, { size: 14, weight: 600, measure: 1 }), mtext(mc, r.sub, 0, 0, { size: 12.5, measure: 1 })))) + 14;
+  g.x0 = g.M.x0 + g.labW + 12; g.x1 = g.M.x1;
+  const tw = rows.reduce((s, r) => s + r.wt, 0), avail = g.rBot - g.rTop - gap * (rows.length - 1);
+  let y = g.rTop;
+  for (const r of rows) {
+    r.h = avail * r.wt / tw; r.y = y; y += r.h + gap;
+    let lo = 0, hi = 0;
+    const take = v => { if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } };
+    for (let f = 0; f < P.nF; f++) {
+      if (r.inf && f <= P.fF) take(r.inf(f));
+      if (f >= P.fF) { take(r.ech(f)); if (r.free) take(r.free(f)); if (r.bptt) take(r.bptt(f)); }
+    }
+    if (r.grad !== undefined) take(r.grad);   // NaN is skipped
+    const pd = (hi - lo) * 0.12 || 0.1; r.lo = lo - pd; r.hi = hi + pd;
+    r.Y = v => r.y + r.h - (v - r.lo) / (r.hi - r.lo) * r.h;
+  }
+  g.rows = rows; g.yAxis = y - gap;
+  g.X = f => g.x0 + (g.x1 - g.x0) * S.t[f] / S.t[P.nF - 1];
+  return g;
+}
+function buildSyn(W, H, d) {
+  const g = synGeom(W, H), bg = layer(W, H, d), dt = layer(W, H, d), fF = P.fF, nF = P.nF, xT = g.X(fF);
+  let c = bg.ctx;
+  for (const r of g.rows) {
+    c.fillStyle = '#FBFAFE'; c.fillRect(g.x0, r.y, g.x1 - g.x0, r.h);
+    c.strokeStyle = C.zero; c.lineWidth = 1; c.setLineDash([5, 4]); c.beginPath(); c.moveTo(g.x0, r.Y(0)); c.lineTo(g.x1, r.Y(0)); c.stroke(); c.setLineDash([]);
+    mtext(c, '0', g.x0 - 6, r.Y(0), { size: 12.5, color: C.muted, align: 'right' });
+    mtext(c, r.lab, g.M.x0, r.y + r.h / 2 - 17, { size: 14, weight: 600 });
+    mtext(c, r.sub, g.M.x0, r.y + r.h / 2, { size: 12.5, color: C.muted });
+  }
+  // the contrastive trace: BPTT's exact end value as a line over the echo, and a key in the empty inference half
+  const rh = g.rows[2], key = { size: 12.5, color: C.ink }, pe = rh.us > 0 ? '−' : '', wl = `∂L/∂W_${lab(P.pi)}${lab(P.pj)}`;
+  { if (Number.isFinite(rh.grad)) {
+      const y = rh.Y(rh.grad), up = y > rh.y + rh.h / 2;
+      c.strokeStyle = C.ink; c.globalAlpha = 0.55; c.lineWidth = 1.3; c.setLineDash([9, 5]); c.beginPath(); c.moveTo(xT, y); c.lineTo(g.x1, y); c.stroke(); c.setLineDash([]); c.globalAlpha = 1;
+      const eo = { size: 12.5, color: C.ink, weight: 600, halo: '#FBFAFE' }, el = `exact ${pe}ε ${wl} = ${rh.grad.toFixed(3)}`;
+      mtext(c, mtext(c, el, 0, 0, { ...eo, measure: 1 }) <= g.x1 - xT - 14 ? el : `exact ${rh.grad.toFixed(3)}`, xT + 8, y + (up ? -10 : 11), eo);
+    }
+    const kx = g.x0 + 12, ky = rh.y + 13, room = xT - g.x0 - 24;
+    const seg = (y2, col, lw, dash) => { c.strokeStyle = col; c.lineWidth = lw; c.lineCap = 'round'; c.setLineDash(dash); c.beginPath(); c.moveTo(kx, y2); c.lineTo(kx + 22, y2); c.stroke(); c.setLineDash([]); };
+    const fitT = (...ts) => ts.find(t => mtext(c, t, 0, 0, { ...key, weight: 600, measure: 1 }) + 30 <= room) || ts[ts.length - 1];
+    const k1 = P.on ? ['contrastive trace a − a⁰: nudged minus free echo', 'contrastive trace a − a⁰', 'a − a⁰'] : ['a − a⁰ = 0: without the nudge the two echoes coincide', 'a − a⁰ = 0 (nudge off)', 'a − a⁰ = 0'];
+    const k2 = [`BPTT, same last stretch of inference: ${pe}ε ∂L/∂W so far`, `BPTT so far, ${pe}ε ∂L/∂W`, 'BPTT so far'];
+    const k3 = [`full BPTT: ${pe}ε ${wl}`, `exact ${pe}ε ${wl}`, 'exact'];
+    if (room > 100) {
+      const rowsK = P.on ? [k1, k2, k3] : [k1];
+      const kw = Math.min(room, 30 + Math.max(...rowsK.map(o => mtext(c, fitT(...o), 0, 0, { ...key, weight: 600, measure: 1 }))) + 10);
+      c.fillStyle = '#FFFFFF'; c.strokeStyle = C.line; c.lineWidth = 1; c.beginPath(); c.roundRect(kx - 8, ky - 10, kw + 8, 20 + 17 * (rowsK.length - 1), 6); c.fill(); c.stroke();
+      seg(ky, P.on ? C.echo : C.zero, 2.6, []); mtext(c, fitT(...k1), kx + 30, ky, { ...key, color: P.on ? C.echo : C.muted, weight: 600 });
+      if (P.on) {
+        seg(ky + 17, C.ink, 2, [0.1, 4.4]); mtext(c, fitT(...k2), kx + 30, ky + 17, key);
+        seg(ky + 34, C.ink, 1.3, [9, 5]); mtext(c, fitT(...k3), kx + 30, ky + 34, key);
+      }
+    }
+  }
+  c.strokeStyle = C.ink; c.lineWidth = 1.4; c.beginPath(); c.moveTo(xT, g.rows[0].y - 6); c.lineTo(xT, g.yAxis + 2); c.stroke();
+  const ty = g.yAxis + 13;
+  mtext(c, '0', g.x0, ty, { size: 13, align: 'center' });
+  mtext(c, 'T', xT, ty, { size: 13, align: 'center' });
+  mtext(c, '2T', g.x1, ty, { size: 13, align: 'right' });
+  mtext(c, 'inference', (g.x0 + xT) / 2, ty, { size: 13, weight: 600, color: C.muted, align: 'center' });
+  mtext(c, 'echo', (xT + g.x1) / 2, ty, { size: 13, weight: 700, color: C.echo, align: 'center' });
+  c = dt.ctx; c.lineJoin = 'round'; c.lineCap = 'round';
+  const series = (r, get, a, b) => { const o = []; for (let f = a; f <= b; f++) { const v = get(f); if (Number.isFinite(v)) o.push([g.X(f), r.Y(v)]); } return o; };
+  for (const r of g.rows) {
+    if (r.echoOnly) {
+      if (P.on) { c.strokeStyle = C.ink; c.lineWidth = 2; c.setLineDash([0.1, 4.4]); polyline(c, series(r, r.bptt, fF, nF - 1)); c.setLineDash([]); }
+      c.strokeStyle = P.on ? C.echo : C.zero; c.lineWidth = r.lw; polyline(c, series(r, r.ech, fF, nF - 1));
+      continue;
+    }
+    const inf = series(r, r.inf, 0, fF), eN = series(r, r.ech, fF, nF - 1), e0 = series(r, r.free, fF, nF - 1);
+    if (r.fill) {
+      const area = (pts, col, a) => { c.fillStyle = col; c.globalAlpha = a; c.beginPath(); c.moveTo(pts[0][0], r.Y(0)); pts.forEach(p => c.lineTo(p[0], p[1])); c.lineTo(pts[pts.length - 1][0], r.Y(0)); c.fill(); c.globalAlpha = 1; };
+      area(inf, C.infer, 0.6); area(P.on ? eN : e0, P.on ? C.echo : C.infer, P.on ? 0.22 : 0.35);
+    }
+    c.strokeStyle = C.ink; c.lineWidth = r.lw; polyline(c, inf);
+    c.setLineDash([0.1, r.lw * 2]); c.lineWidth = r.lw * 0.9; polyline(c, e0); c.setLineDash([]);
+    if (P.on) { c.strokeStyle = C.echo; c.lineWidth = r.lw; polyline(c, eN); }
+  }
+  return { g, bg, dt, W, H };
+}
+function drawZoom() {
+  const fig = $('zoomFig');
+  if (narrowView.matches) {   // stacked page: the figure takes the height its layout needs
+    const need = zoomNeed(fig.clientWidth) + 'px';
+    if (fig.style.height !== need) fig.style.height = need;
+  } else if (fig.style.height) fig.style.height = '';
+  const { ctx, W, H, d } = fit($('cZoom'));
+  if (!synL || synL.W !== W || synL.H !== H) synL = buildSyn(W, H, d);
+  const { g } = synL, { A, B } = g;
+  ctx.clearRect(0, 0, W, H);
+  // the lens connector ends just above the W label of the synapse glyph
+  const xm = (g.wide ? A.x + A.s + B.x : g.M.x0 + g.M.x1) / 2, wx = xm, wy = g.yS - 42;
   if (!zoomGeom || zoomGeom.wx !== wx || zoomGeom.wy !== wy) { zoomGeom = { A, wx, wy }; layoutLens(); }
-  drawPlane(ctx, A, P.zl); drawPlane(ctx, B, P.zr); drawSyn(ctx, Sy, A, B, wide);
+  drawPlane(ctx, A, P.zl); drawPlane(ctx, B, P.zr);
+  drawGlyph(ctx, g, xm);
+  drawRows(ctx, g);
 }
 function drawPlane(ctx, bx, n) {
-  const f = frame(), fF = P.fF, echo = f > fF, s = bx.s, cx = bx.x + s / 2, cy = bx.y + s / 2;
+  const f = frame(), fF = P.fF, echo = f > fF, s = bx.s, cy = bx.y + s / 2;
   const fs = f === fF ? 1 - 2 * ease(st.flipP) : 1;
   const X = u => bx.x + 6 + (s - 12) * (u - P.uLo[n]) / (P.uHi[n] - P.uLo[n]), Y = v => cy - (s / 2 - 6) * v / P.vMax[n], x0 = X(0);
   ctx.fillStyle = '#FBFAFE'; ctx.strokeStyle = C.line; ctx.lineWidth = 1;
@@ -426,14 +616,6 @@ function drawPlane(ctx, bx, n) {
     dot(ctx, X(u), Y(fs * v), C.ink, true);
   } else {
     ctx.strokeStyle = C.ink; ctx.globalAlpha = 0.13; ctx.lineWidth = 1.2; polyline(ctx, pts(0, fF, 0, false, -1)); ctx.globalAlpha = 1;
-    if (P.out.has(n) && P.on) {
-      const y = P.yAt(f, n);
-      if (Number.isFinite(y)) {
-        ctx.strokeStyle = C.echo; ctx.lineWidth = 1.5; ctx.setLineDash([2, 3]);
-        ctx.beginPath(); ctx.moveTo(X(y), bx.y + 8); ctx.lineTo(X(y), bx.y + s - 8); ctx.stroke(); ctx.setLineDash([]);
-        mtext(ctx, 'target', X(y) + 4, bx.y + s - 14, { size: 13, color: C.echo, halo: '#FBFAFE' });
-      }
-    }
     fadeTrail(ctx, pts(Math.max(fF, f - P.Ln[n]), f, 1, true), C.ink, 2.4, true);
     dot(ctx, X(U(f, n, 1)), Y(V(f, n, 1, true)), C.ink, false);
     if (P.on) { fadeTrail(ctx, pts(Math.max(fF, f - P.Ln[n]), f, 0, true), C.echo, 2.6, false); dot(ctx, X(U(f, n, 0)), Y(V(f, n, 0, true)), C.echo, true); }
@@ -445,257 +627,78 @@ function drawPlane(ctx, bx, n) {
     mtext(ctx, 'v → −v', X(u) + (rt ? -10 : 10), Y(v), { size: 14, color: C.accent, weight: 700, align: rt ? 'right' : 'left', halo: '#FBFAFE' });
   }
 }
-function dot(ctx, x, y, col, filled) {
-  ctx.beginPath(); ctx.arc(x, y, 6, 0, 2 * Math.PI);
+function dot(ctx, x, y, col, filled, r = 6) {
+  ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI);
   if (filled) { ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke(); }
   else { ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.setLineDash([2, 2.5]); ctx.stroke(); ctx.setLineDash([]); }
 }
-function meter(ctx, x, y, w, val, max, col, ghost, endMark) {
-  const h = 14, c = x + w / 2, k = (w / 2 - 2) / max;
-  ctx.fillStyle = '#F1EEF8'; ctx.beginPath(); ctx.roundRect(x, y - h / 2, w, h, h / 2); ctx.fill();
-  ctx.fillStyle = col; const vx = clamp(c + k * val, x + 2, x + w - 2);
-  ctx.beginPath(); ctx.roundRect(Math.min(c, vx), y - h / 2 + 2, Math.abs(vx - c), h - 4, 3); ctx.fill();
-  ctx.strokeStyle = C.ink; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(c, y - h / 2 - 4); ctx.lineTo(c, y + h / 2 + 4); ctx.stroke();
-  if (ghost !== null) {
-    const gx = clamp(c + k * ghost, x + 2, x + w - 2);
-    ctx.strokeStyle = C.ink; ctx.lineWidth = 2; ctx.setLineDash([0.1, 4]); ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(gx, y - h / 2 - 6); ctx.lineTo(gx, y + h / 2 + 6); ctx.stroke(); ctx.setLineDash([]);
-  }
-  if (endMark) { ctx.beginPath(); ctx.arc(vx, y, 6, 0, 2 * Math.PI); ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke(); }
-  return vx;
-}
-function drawSyn(ctx, b, A, B, wide) {
-  const f = frame(), fF = P.fF, echo = f > fF, end = f === P.nF - 1, N = P.N;
-  const col = echo ? (P.on ? C.echo : C.ink) : C.ink, i = lab(P.pi), j = lab(P.pj);
-  const w = S.W[P.pi * N + P.pj];
-  const yS = wide ? A.y + A.s * 0.2 : b.y + 16;
-  // synapse glyph joining the two planes
+/* the synapse glyph joining the two planes, its weight, and the rule of the moment */
+function drawGlyph(ctx, g, xm) {
+  const f = frame(), fF = P.fF, echo = f > fF, { A, B } = g, yS = g.yS;
   ctx.strokeStyle = C.accent; ctx.lineWidth = 2.5;
-  const x0 = wide ? A.x + A.s + 2 : b.x + 30, x1 = wide ? B.x - 2 : b.x + b.w - 30, xm = (x0 + x1) / 2;
+  const x0 = g.wide ? A.x + A.s + 2 : g.M.x0 + 30, x1 = g.wide ? B.x - 2 : g.M.x1 - 30;
   ctx.beginPath(); ctx.moveTo(x0, yS); ctx.lineTo(xm - 14, yS); ctx.moveTo(xm + 14, yS); ctx.lineTo(x1, yS); ctx.stroke();
   ctx.fillStyle = 'rgba(152,84,241,.15)';
   ctx.beginPath(); ctx.arc(xm - 12, yS, 11, -Math.PI / 2, Math.PI / 2); ctx.closePath(); ctx.fill(); ctx.stroke();
   ctx.beginPath(); ctx.arc(xm + 20, yS, 11, Math.PI / 2, 3 * Math.PI / 2); ctx.stroke();
-  mtext(ctx, `W_${i}${j} = ${w.toFixed(2)}`, xm, yS - 26, { size: 15, weight: 700, color: C.accent, align: 'center' });
-  // pre x post
-  const mw = Math.min(b.w, 460), mx0 = b.x + (b.w - mw) / 2;
-  let y = yS + (wide ? 52 : 40);
-  const pp = (P.on || !echo ? S.pp : S.pp0)[f];
-  mtext(ctx, mw < 330 ? 'pre × post' : `pre × post  ρ(u_${i}) ρ(u_${j})`, mx0, y - 18, { size: 14, color: C.ink });
-  mtext(ctx, pp.toFixed(2), mx0 + mw, y - 18, { size: 14, color: col, align: 'right', weight: 600 });
-  meter(ctx, mx0, y, mw, pp, 1, col, echo && P.on ? S.pp0[f] : null, false);
-  // the rule
-  y += 40;
+  mtext(ctx, `W_${lab(P.pi)}${lab(P.pj)} = ${S.W[P.pi * P.N + P.pj].toFixed(2)}`, xm, yS - 24, { size: 15, weight: 700, color: C.accent, align: 'center', halo: '#FFFFFF' });
   // the trace's sign per phase: traceSign during inference, the opposite during the echo (sim.traceSign, +1 by default)
   const ts = (S.traceSign ?? 1) < 0 ? -1 : 1, atFlip = f === fF && st.flipP > 0;
   const sign = (echo || (atFlip && st.flipP >= 0.5) ? -ts : ts) < 0 ? '−' : '+';
-  ctx.fillStyle = echo ? C.echo : atFlip ? C.accent : C.ink; ctx.beginPath(); ctx.arc(mx0 + 13, y, 13, 0, 2 * Math.PI); ctx.fill();
-  ctx.fillStyle = '#fff'; ctx.font = `700 20px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(sign, mx0 + 13, y + 1);
-  const verb = s => s > 0 ? 'add' : 'subtract';
-  mtext(ctx, echo ? `echo: ${verb(-ts)} pre × post` : (f === fF ? 'at T the sign flips with the momenta' : `inference: ${verb(ts)} pre × post`), mx0 + 34, y, { size: 14, color: echo ? C.echo : C.ink, weight: 600 });
-  // trace meter
-  y += 42;
-  const acc = (P.on || !echo ? S.acc : S.acc0)[f];
-  mtext(ctx, 'synaptic trace', mx0, y - 18, { size: 14, color: C.ink });
-  mtext(ctx, acc.toFixed(3), mx0 + mw, y - 18, { size: 14, color: col, align: 'right', weight: 600 });
-  meter(ctx, mx0, y, mw, acc, P.accMax, col, echo && P.on ? S.acc0[f] : null, end);
-  if (end) {
-    y += 26;
-    mtext(ctx, P.on ? `end value ∝ ${P.dw}` : 'free echo: back to 0', mx0 + mw / 2, y, { size: 15, color: P.on ? C.echo : C.ink, weight: 700, align: 'center' });
+  // the trace integrates s pre x post, s = traceSign during inference and -traceSign during the echo
+  const i = lab(P.pi), j = lab(P.pj), fo = { size: 15, weight: 600 }, y = yS + 32;
+  const formula = `a_${i}${j}(t) = ∫_0^t s ρ(u_${i}) ρ(u_${j}) dt′`, fw = mtext(ctx, formula, 0, 0, { ...fo, measure: 1 });
+  const o = { size: 14, color: echo ? C.echo : atFlip ? C.accent : C.ink, weight: 600 };
+  const tails = f === fF ? ['at T, s flips sign with the momenta', 's flips at T', ''] : [`s = ${sign}1 ${echo ? 'during the echo' : 'during inference'}`, `s = ${sign}1`, ''];
+  const room = g.M.x1 - g.M.x0, tail = tails.find(t => fw + 22 + 32 + mtext(ctx, t, 0, 0, { ...o, measure: 1 }) <= room) ?? '';
+  const tw = tail ? 22 + 32 + mtext(ctx, tail, 0, 0, { ...o, measure: 1 }) : 0, lx = xm - (fw + tw) / 2;
+  mtext(ctx, formula, lx, y, fo);
+  if (tail) {
+    const cx = lx + fw + 22 + 12;
+    ctx.fillStyle = o.color; ctx.beginPath(); ctx.arc(cx, y, 12, 0, 2 * Math.PI); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.font = `700 19px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(sign, cx, y + 1);
+    mtext(ctx, tail, cx + 20, y, o);
   }
 }
-
-/* ---------- traces ---------- */
-let trLayers = null;
-function rowsDef(short) {
-  const i = P.zl, j = P.zr;
-  const mk = (lab, wt, get, opt = {}) => ({ lab, wt, get, ...opt });
-  const a = short ? '' : 'activity ', m = short ? '' : 'momentum ', o = P.outs[0];
-  const outRow = o === undefined || o === i || o === j ? [] :
-    [mk(short ? `u_${lab(o)} out` : `output u_${lab(o)}`, 0.9, (f, z) => U(f, o, z), { zero: 1, lw: 2, tgt: o, gapAfter: 16 })];
-  return [
-    ...outRow,
-    mk(`${a}u_${lab(i)}`, 1, (f, z, ec) => U(f, i, z), { zero: 1, lw: 2.2, tgt: P.out.has(i) ? i : -1 }),
-    mk(`${m}v_${lab(i)}`, 0.72, (f, z, ec) => V(f, i, z, ec), { lw: 1.6, muted: 1, mom: 1 }),
-    mk(`${a}u_${lab(j)}`, 1, (f, z, ec) => U(f, j, z), { zero: 1, lw: 2.2, tgt: P.out.has(j) ? j : -1 }),
-    mk(`${m}v_${lab(j)}`, 0.72, (f, z, ec) => V(f, j, z, ec), { lw: 1.6, muted: 1, mom: 1 }),
-    mk('pre × post', 1, (f, z) => (z ? S.pp0 : S.pp)[f], { zero: 1, lw: 1.8, fill: 1 }),
-    mk(short ? 'trace' : 'synaptic trace', 1.1, (f, z) => (z ? S.acc0 : S.acc)[f], { zero: 1, lw: 2.6, trace: 1 }),
-  ];
-}
-function trGeom(W, H) {
-  const rows = rowsDef(W < 520), gap = 6, tw = rows.reduce((s, r) => s + r.wt, 0);
-  const mc = document.createElement('canvas').getContext('2d');
-  const labW = Math.max(...rows.map(r => mtext(mc, r.lab, 0, 0, { size: 14, weight: r.trace ? 600 : 400, measure: 1 }))) + 26;
-  const x0 = labW + 14, x1 = W - 18, top = 10, bot = 64;
-  const avail = H - top - bot - gap * (rows.length - 1) - rows.reduce((s, r) => s + (r.gapAfter || 0), 0);
-  let y = top;
-  for (const r of rows) {
-    r.h = avail * r.wt / tw; r.y = y; y += r.h + gap + (r.gapAfter || 0);
-    let lo = r.zero ? 0 : Infinity, hi = r.zero ? 0 : -Infinity;
-    for (let f = 0; f < P.nF; f++) for (const z of [0, 1]) { const v = r.get(f, z, f > P.fF); lo = Math.min(lo, v); hi = Math.max(hi, v); }
-    if (r.tgt >= 0 && P.on) for (let f = P.fF; f < P.nF; f++) { const y = P.yAt(f, r.tgt); if (Number.isFinite(y)) { lo = Math.min(lo, y); hi = Math.max(hi, y); } }
-    const pad = (hi - lo) * 0.1 || 1; r.lo = lo - pad; r.hi = hi + pad;
-    r.Y = v => r.y + r.h - (v - r.lo) / (r.hi - r.lo) * r.h;
-  }
-  const X = f => x0 + (x1 - x0) * S.t[f] / S.t[P.nF - 1];
-  return { labW, x0, x1, rows, X, yAxis: y - gap, W, H };
-}
-function buildTrLayers(W, H, d) {
-  const g = trGeom(W, H), bg = layer(W, H, d), dt = layer(W, H, d), fF = P.fF, nF = P.nF;
-  let c = bg.ctx;
-  for (const r of g.rows) {
-    c.strokeStyle = C.line; c.lineWidth = 1; c.beginPath(); c.moveTo(g.x0, r.y + r.h + 2); c.lineTo(g.x1, r.y + r.h + 2); c.stroke();
-    if (r.zero) {
-      c.strokeStyle = C.zero; c.setLineDash([5, 4]); c.beginPath(); c.moveTo(g.x0, r.Y(0)); c.lineTo(g.x1, r.Y(0)); c.stroke(); c.setLineDash([]);
-      mtext(c, '0', g.x0 - 6, r.Y(0), { size: 13, color: C.muted, align: 'right' });
-    }
-    const lt = r.tgt >= 0 && P.on ? 9 : 0;   // a row with a target: its label, then a pink dashed "target" key under it
-    mtext(c, r.lab, g.x0 - 22, r.y + r.h / 2 - lt, { size: 14, color: r.muted ? C.muted : C.ink, align: 'right', weight: r.trace ? 600 : 400 });
-    if (lt) {
-      const tw = mtext(c, 'target', 0, 0, { size: 13, measure: 1 }), ly = r.y + r.h / 2 + 11;
-      mtext(c, 'target', g.x0 - 22, ly, { size: 13, color: C.echo, align: 'right' });
-      c.strokeStyle = C.echo; c.lineWidth = 1.4; c.setLineDash([4, 3]); c.beginPath(); c.moveTo(g.x0 - 22 - tw - 22, ly); c.lineTo(g.x0 - 22 - tw - 5, ly); c.stroke(); c.setLineDash([]);
-    }
-  }
-  const xT = g.X(fF);
-  c.strokeStyle = C.ink; c.lineWidth = 1.4; c.beginPath(); c.moveTo(xT, g.rows[0].y); c.lineTo(xT, g.yAxis + 2); c.stroke();
-  const ty = g.yAxis + 14;
-  mtext(c, '0', g.x0, ty, { size: 13, color: C.ink, align: 'center' });
-  mtext(c, 'T', xT, ty, { size: 13, color: C.ink, align: 'center' });
-  mtext(c, '2T', g.x1, ty, { size: 13, color: C.ink, align: 'right' });
-  c = dt.ctx; c.lineJoin = 'round'; c.lineCap = 'round';
-  const series = (r, a, b, z, ec) => { const o = []; for (let f = a; f <= b; f++) o.push([g.X(f), r.Y(r.get(f, z, ec))]); return o; };
-  for (const r of g.rows) {
-    const inf = series(r, 0, fF, 0, false), eN = series(r, fF, nF - 1, 0, true), e0 = series(r, fF, nF - 1, 1, true);
-    if (r.fill) {
-      const area = (pts, col, a) => { c.fillStyle = col; c.globalAlpha = a; c.beginPath(); c.moveTo(pts[0][0], r.Y(0)); pts.forEach(p => c.lineTo(p[0], p[1])); c.lineTo(pts[pts.length - 1][0], r.Y(0)); c.fill(); c.globalAlpha = 1; };
-      area(inf, C.infer, 0.6); area(P.on ? eN : e0, P.on ? C.echo : C.infer, P.on ? 0.22 : 0.35);
-    }
-    if (r.tgt >= 0 && P.on) {   // target the nudge pulls the output toward, at the reversed time
-      const ty = []; for (let f = fF; f < nF; f++) { const y = P.yAt(f, r.tgt); if (Number.isFinite(y)) ty.push([g.X(f), r.Y(y)]); }
-      c.strokeStyle = C.echo; c.lineWidth = 1.4; c.globalAlpha = 0.8; c.setLineDash([5, 4]); polyline(c, ty); c.setLineDash([]); c.globalAlpha = 1;
-    }
-    c.strokeStyle = C.ink; c.lineWidth = r.lw; polyline(c, inf);
-    c.setLineDash([0.1, r.lw * 2]); c.lineWidth = r.lw * 0.9; polyline(c, e0); c.setLineDash([]);
-    if (P.on) { c.strokeStyle = C.echo; c.lineWidth = r.lw; polyline(c, eN); }
-  }
-  return { g, bg, dt, W, H };
-}
-function drawTraces() {
-  const { ctx, W, H, d } = fit($('cTr'));
-  if (!trLayers || trLayers.W !== W || trLayers.H !== H) trLayers = buildTrLayers(W, H, d);
-  const { g, bg, dt } = trLayers, f = frame(), fF = P.fF, nF = P.nF, echo = f > fF, end = f === nF - 1;
-  ctx.clearRect(0, 0, W, H);
+function drawRows(ctx, g) {
+  const { bg, dt } = synL, W = g.W, H = g.H, f = frame(), fF = P.fF, nF = P.nF, echo = f > fF, end = f === nF - 1;
   ctx.drawImage(bg.c, 0, 0, W, H);
   const xp = g.X(f);
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, (f === fF && st.flipP < 1) ? xp - 1 : xp + 1, H); ctx.clip();
   ctx.drawImage(dt.c, 0, 0, W, H); ctx.restore();
-  ctx.strokeStyle = C.accent; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(xp, g.rows[0].y - 4); ctx.lineTo(xp, g.yAxis + 2); ctx.stroke();
+  // the cursor; in inference it stops above the HEL vs BPTT row, which starts at T (its key sits in that half)
+  const yc = f < fF ? g.rows[1].y + g.rows[1].h + 2 : g.yAxis + 2;
+  ctx.strokeStyle = C.accent; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(xp, g.rows[0].y - 6); ctx.lineTo(xp, yc); ctx.stroke();
+  const col = echo && P.on ? C.echo : C.ink, vy = r => r.y + r.h / 2 + 17, vo = { size: 13, weight: 700 };
   for (const r of g.rows) {
+    if (r.echoOnly) {
+      if (!echo) continue;
+      const h = r.ech(f), b = r.bptt(f);
+      if (Number.isFinite(b)) { ctx.beginPath(); ctx.arc(xp, r.Y(b), 5.5, 0, 2 * Math.PI); ctx.strokeStyle = C.ink; ctx.lineWidth = 1.8; ctx.stroke(); }
+      ctx.beginPath(); ctx.arc(xp, r.Y(h), end ? 6 : 4, 0, 2 * Math.PI); ctx.fillStyle = P.on ? C.echo : C.zero; ctx.fill();
+      if (P.on) {
+        mtext(ctx, `BPTT ${Number.isFinite(b) ? fx(b, 3) : '–'}`, g.M.x0, vy(r), { ...vo, color: C.ink, weight: 600 });
+        mtext(ctx, `a − a⁰ ${fx(h, 3)}`, g.M.x0, vy(r) + 16, { ...vo, color: C.echo });
+      } else mtext(ctx, 'nudge off: 0', g.M.x0, vy(r), { size: 12.5, color: C.muted, weight: 600 });
+      continue;
+    }
     if (echo) {
-      const v0 = r.get(f, 1, true);
-      ctx.beginPath(); ctx.arc(xp, r.Y(v0), end && r.trace ? 6 : 3.5, 0, 2 * Math.PI); ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = C.ink; ctx.lineWidth = 2; ctx.stroke();
-      if (P.on) { ctx.beginPath(); ctx.arc(xp, r.Y(r.get(f, 0, true)), end && r.trace ? 6.5 : 4, 0, 2 * Math.PI); ctx.fillStyle = C.echo; ctx.fill(); }
+      const v0 = r.free(f);
+      dot(ctx, xp, r.Y(v0), C.ink, false, 4);
+      if (P.on) { ctx.beginPath(); ctx.arc(xp, r.Y(r.ech(f)), end && r.key === 'acc' ? 6 : 4, 0, 2 * Math.PI); ctx.fillStyle = C.echo; ctx.fill(); }
     } else {
-      const v = r.get(f, 0, false) * (r.mom && f === fF ? 1 - 2 * ease(st.flipP) : 1);
-      ctx.beginPath(); ctx.arc(xp, r.Y(v), 4, 0, 2 * Math.PI); ctx.fillStyle = C.ink; ctx.fill();
+      ctx.beginPath(); ctx.arc(xp, r.Y(r.inf(f)), 4, 0, 2 * Math.PI); ctx.fillStyle = C.ink; ctx.fill();
     }
+    const v = echo ? (P.on ? r.ech(f) : r.free(f)) : r.inf(f);
+    const vw = mtext(ctx, fx(v, r.key === 'acc' ? 3 : 2), g.M.x0, vy(r), { ...vo, color: col });
+    if (r.key === 'acc' && end)   // the trace's end value is the weight update
+      mtext(ctx, P.on ? `∝ ${P.dw}` : 'back to 0', g.M.x0 + vw + 8, vy(r), { size: 13, weight: 700, color: P.on ? C.echo : C.ink });
   }
-  // phase bar
-  const by = H - 22, xT = g.X(fF), gp = Math.max(46, (g.x1 - g.x0) * 0.06), hh = 9;
-  const arrow = (a, b2, col, alpha) => {
-    ctx.globalAlpha = alpha; ctx.fillStyle = col; ctx.beginPath();
-    ctx.moveTo(a, by - hh); ctx.lineTo(b2 - 14, by - hh); ctx.lineTo(b2 - 14, by - hh - 5); ctx.lineTo(b2, by); ctx.lineTo(b2 - 14, by + hh + 5); ctx.lineTo(b2 - 14, by + hh); ctx.lineTo(a, by + hh); ctx.fill(); ctx.globalAlpha = 1;
-  };
-  arrow(g.x0, xT - gp, C.infer, f < fF ? 1 : 0.45);
-  arrow(xT + gp, g.x1, C.echo, echo ? 1 : 0.35);
-  mtext(ctx, 'inference', (g.x0 + xT - gp) / 2, by, { size: 13.5, weight: 600, align: 'center', color: C.ink });
-  mtext(ctx, 'echo', (xT + gp + g.x1) / 2, by, { size: 13.5, weight: 700, align: 'center', color: '#fff' });
-  const fl = mtext(ctx, 'momentum flip', 0, 0, { size: 13, weight: 700, measure: 1 }) + 10 > 2 * gp ? 'flip' : 'momentum flip';
-  mtext(ctx, fl, xT, by, { size: 13, weight: f === fF ? 700 : 400, align: 'center', color: f === fF ? C.accent : C.ink });
-}
-
-/* ---------- HEL vs BPTT: the running cosine, on the traces' time axis ---------- */
-function drawCos() {
-  const cv = $('cCos');
-  if (!S.cosRun) { $('cosCard').hidden = true; return; }
-  const { ctx, W, H } = fit(cv);
-  ctx.clearRect(0, 0, W, H);
-  if (!trLayers) return;
-  const g = trLayers.g, f = frame(), fF = P.fF, nF = P.nF, X = g.X, xT = X(fF), xp = X(f), live = f > fF;
-  const two = !!P.syn, top = 26, gap = two ? 30 : 0, bot = 8, avail = H - top - gap - bot;
-  const r1 = { t: top, b: top + (two ? avail * 0.38 : avail) }, r2 = two ? { t: r1.b + gap, b: H - bot } : null, rl = r2 || r1;
-  const Y1 = v => r1.b - clamp(v, 0, 1) * (r1.b - r1.t);
-  const Y2 = two ? v => r2.b - (v - P.syn.lo) / (P.syn.hi - P.syn.lo) * (r2.b - r2.t) : null;
-  const on = P.on && Number.isFinite(S.cosRun[nF - 1]), gEnd = P.gEnd;
-  const dashed = y => { ctx.strokeStyle = C.zero; ctx.lineWidth = 1; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(g.x0, y); ctx.lineTo(g.x1, y); ctx.stroke(); ctx.setLineDash([]); };
-  const path = (arr, a, b, Y) => { const o = []; for (let k = a; k <= b; k++) if (Number.isFinite(arr[k])) o.push([X(k), Y(arr[k])]); return o; };
-  const stroke = (pts, col, lw, dots) => { if (pts.length < 2) return; ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.setLineDash(dots ? [0.1, lw * 2.2] : []); polyline(ctx, pts); ctx.setLineDash([]); };
-  const offMsg = (r, list, y) => {
-    const room = g.x1 - xT - 16, o = { size: 13, color: C.muted, align: 'center', weight: 600, halo: '#FFFFFF' };
-    mtext(ctx, list.find(t => mtext(ctx, t, 0, 0, { ...o, measure: 1 }) <= room) || '', (xT + g.x1) / 2, y ?? (r.t + r.b) / 2, o);
-  };
-  // vertical marks (T, cursor) run within each row, so the readout between the rows stays clear
-  const vline = (x, col, lw) => { ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(x, r1.t - 8); ctx.lineTo(x, r1.b + 2); if (r2) { ctx.moveTo(x, r2.t - 4); ctx.lineTo(x, r2.b + 2); } ctx.stroke(); };
-  // grey while the gradients are still ~0 (BPTT norm under 1% of its final value): exact, but it means little yet
-  if (on && live) { ctx.fillStyle = '#F1EEF8'; for (const r of [r1, r2]) if (r) ctx.fillRect(xT, r.t, X(Math.min(f, gEnd)) - xT, r.b - r.t); }
-  // row 1: the cosine over the 28 synapses
-  mtext(ctx, 'cosine', g.x0 - 22, (r1.t + r1.b) / 2, { size: 14, align: 'right', weight: 600 });
-  for (const v of [0, 1]) { dashed(Y1(v)); mtext(ctx, String(v), g.x0 - 6, Y1(v), { size: 13, color: C.muted, align: 'right' }); }
-  // row 2: the zoomed synapse alone, its running HEL estimate on its running BPTT gradient (units of dL/dW)
-  if (two) {
-    const lm = (r2.t + r2.b) / 2, kx = g.x0 - 22;
-    // the gradient, not the trace: the trace ends with the sign of updateSign ΔW = −updateSign η ∂L/∂W (caption)
-    mtext(ctx, `∂L/∂W_${lab(P.pi)}${lab(P.pj)}`, kx, lm - 25, { size: 14, align: 'right', weight: 600 });
-    mtext(ctx, 'so far', kx, lm - 9, { size: 12.5, align: 'right', color: C.muted });
-    const kw = mtext(ctx, 'BPTT', 0, 0, { size: 12.5, measure: 1 });
-    mtext(ctx, 'HEL', kx, lm + 9, { size: 12.5, align: 'right', color: on ? C.echo : C.muted, weight: 600 });
-    mtext(ctx, 'BPTT', kx, lm + 25, { size: 12.5, align: 'right', color: C.ink });
-    stroke([[kx - kw - 24, lm + 9], [kx - kw - 6, lm + 9]], on ? C.echo : C.zero, 2.4, false);
-    stroke([[kx - kw - 24, lm + 25], [kx - kw - 6, lm + 25]], C.ink, 2, true);
-    dashed(Y2(0)); mtext(ctx, '0', g.x0 - 6, Y2(0), { size: 13, color: C.muted, align: 'right' });
-  }
-  vline(xT, C.ink, 1.4);
-  const no = { size: 13, color: C.muted, align: 'center' };
-  mtext(ctx, ['starts with the echo', 'echo only'].find(t => mtext(ctx, t, 0, 0, { ...no, measure: 1 }) <= xT - g.x0 - 16) || '', (g.x0 + xT) / 2, (rl.t + rl.b) / 2, no);   // in the last row: the gap above holds the readout
-  let cs = NaN, hv = NaN, bv = NaN;
-  if (!on) offMsg(r1, ['no estimate with the nudge off (ε = 0)', 'nudge off: no estimate', 'ε = 0']);
-  else if (live) {
-    stroke(path(S.cosRun, fF + 1, Math.min(f, gEnd), Y1), C.zero, 2.2);
-    if (f > gEnd) stroke(path(S.cosRun, gEnd, f, Y1), C.echo, 2.6);
-    cs = S.cosRun[f];
-    if (Number.isFinite(cs)) { ctx.beginPath(); ctx.arc(xp, Y1(cs), 4.5, 0, 2 * Math.PI); ctx.fillStyle = f > gEnd ? C.echo : C.zero; ctx.fill(); }
-  }
-  if (two && live) {
-    // HEL (pink, grey while the gradient is still ~0) under BPTT (dotted ink), so both show where they coincide
-    if (on) {
-      stroke(path(S.helRunSyn, fF, Math.min(f, gEnd), Y2), C.zero, 2.2);
-      if (f > gEnd) stroke(path(S.helRunSyn, gEnd, f, Y2), C.echo, 2.6);
-      hv = S.helRunSyn[f];
-    }
-    stroke(path(S.bpttRunSyn, fF, f, Y2), C.ink, 2, true);
-    bv = S.bpttRunSyn[f];
-    if (Number.isFinite(hv)) { ctx.beginPath(); ctx.arc(xp, Y2(hv), 4, 0, 2 * Math.PI); ctx.fillStyle = f > gEnd ? C.echo : C.zero; ctx.fill(); }
-    if (Number.isFinite(bv)) { ctx.beginPath(); ctx.arc(xp, Y2(bv), 5.5, 0, 2 * Math.PI); ctx.strokeStyle = C.ink; ctx.lineWidth = 1.8; ctx.stroke(); }
-  }
-  if (two && !on) offMsg(r2, ['no estimate (ε = 0)', 'ε = 0'], r2.t + 12);
-  // readouts
-  mtext(ctx, Number.isFinite(cs) ? `cos = ${cs.toFixed(4)}` : 'cos = –', g.x1, 12, { size: 14, align: 'right', weight: 700, color: Number.isFinite(cs) ? C.echo : C.muted });
-  if (two) {
-    const ry = r1.b + 16, bt = `BPTT ${Number.isFinite(bv) ? bv.toFixed(3) : '–'}`;
-    let xr = g.x1 - mtext(ctx, bt, g.x1, ry, { size: 13, align: 'right', weight: 600, color: C.ink }) - 14;
-    if (on) xr -= mtext(ctx, `HEL ${Number.isFinite(hv) ? hv.toFixed(3) : '–'}`, xr, ry, { size: 13, align: 'right', weight: 700, color: Number.isFinite(hv) ? C.echo : C.muted }) + 14;
-    const q = { size: 13, align: 'right', weight: 600, color: C.muted }, qs = `∂L/∂W_${lab(P.pi)}${lab(P.pj)}`;
-    const qt = [`${qs} so far:`, `${qs}:`].find(t => xr - mtext(ctx, t, 0, 0, { ...q, measure: 1 }) >= g.x0);
-    if (qt) mtext(ctx, qt, xr, ry, q);
-  }
-  vline(xp, C.accent, 1.5);
 }
 
 /* ---------- loop and controls ---------- */
 function render() {
-  drawNet(); drawZoom(); drawTraces(); drawCos();
+  drawNet(); drawZoom();
   const f = frame(), ph = phaseOf(f);
   $('scrub').value = f;
   $('time').textContent = `t = ${S.t[f].toFixed(2)}`;
@@ -759,7 +762,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'Home' || e.key === 'r') { e.preventDefault(); setFrame(0); }
 });
 document.addEventListener('keyup', e => { if (e.key === ' ') e.preventDefault(); });
-const ro = new ResizeObserver(() => { trLayers = null; netGeom = null; dirty = true; requestAnimationFrame(layoutLens); });
+const ro = new ResizeObserver(() => { synL = null; netGeom = null; dirty = true; requestAnimationFrame(layoutLens); });
 ro.observe($('main'));
 const q = new URLSearchParams(location.search);   // local review hook: ?f=frame&flip=0..1&nudge=0
 build();
@@ -767,6 +770,6 @@ if (q.get('nudge') === '0') { st.nudge = false; $('nudge').checked = false; buil
 if (q.has('f')) setFrame(+q.get('f'), q.has('flip') ? +q.get('flip') : undefined);
 else if (reduce) setFrame(P.nF - 1); else play(true);
 requestAnimationFrame(tick);
-if (document.fonts) document.fonts.ready.then(() => { trLayers = null; dirty = true; });
+if (document.fonts) document.fonts.ready.then(() => { synL = null; dirty = true; });
 window.__hel = { st, get S() { return S; }, get P() { return P; }, setFrame, step, play, render };
 })();

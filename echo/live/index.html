@@ -3,21 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HEL echo animation</title>
+<title>Hamiltonian echo learning: the learning</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,400;0,600;0,700;1,400&family=Space+Grotesk:wght@500;700&display=swap">
 <style>
-/* VOICE work: a live figure from the NeurIPS 2026 poster, calm and exact
-   IDEA the poster's figure panel come alive: one clock drives every view
-   PICTURE dense network read left to right (input tapes -> input neurons | hidden, zoomed pair in the middle | output -> target), zoom on that synapse between two (u, v) phase planes, traces over [0, 2T]
+/* The learning part of the HEL animation on its own (tutorial session; derived from ../main/, which stays untouched).
+   PICTURE dense network read left to right (input tapes -> input neurons | hidden, zoomed pair in the middle | output,
+   compared with its target and fed back through the gain eps); below it one synapse card: the two (u, v) phase planes
+   on the sides, and between them the synapse with its pre x post, its trace, and the trace's gradient estimate against
+   the exact BPTT gradient, all over [0, 2T].
    COLOUR Tokyo Night light as on the poster: lilac ground, white cards, dark header, ink inference, pink echo, purple accent
    TYPE Space Grotesk headings + Inter text
-   LAYOUT laptop: header band, wide network top left, zoom right below it (lens connector straight down), right column: traces over a short HEL-vs-BPTT cosine strip on the same time axis, controls bar; phone: stacked, controls sticky */
+   LAYOUT laptop: header band, network card full width, synapse card full width below it (lens connector straight down),
+   controls bar sticky at the bottom; the cards have minimum heights, so a short window scrolls; narrow: stacked */
 :root{color-scheme:light;--bg:#EAE6F3;--card:#FFFFFF;--ink:#1A1B26;--muted:#565F89;--line:#DAD5EA;--accent:#9854F1;--echo:#F52A65;--head:#1C1A2B;--title:#C9A7FF;--infer:#B8BCCF}
 *{box-sizing:border-box;min-width:0}
-html,body{height:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;display:flex;flex-direction:column;overflow-x:clip}
+html{height:100%}
+body{min-height:100%;margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;display:flex;flex-direction:column;overflow-x:clip}
 header{background:var(--head);color:#E6E2F4;padding:14px max(1.4vw,16px) 14px;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:8px 32px;align-items:center}
 h1{margin:0;font:700 30px/1.08 'Space Grotesk',Inter,sans-serif;letter-spacing:-.02em;color:var(--title);text-wrap:balance}
 .eq{margin:6px 0 0;font-size:17px;color:#F2EFFA;white-space:nowrap;overflow-x:auto}
@@ -28,12 +31,8 @@ h1{margin:0;font:700 30px/1.08 'Space Grotesk',Inter,sans-serif;letter-spacing:-
 .legend li{display:flex;align-items:center;gap:8px;line-height:1.3}
 .legend svg{flex:none;width:44px;height:22px;background:#F6F4FB;border-radius:6px;padding:3px 5px}
 .legend .bar{flex:none;width:44px;height:22px;border-radius:6px;padding:7px 5px;background:linear-gradient(90deg,#3D59A1,#F3F1F9,#FF9E64) content-box,#F6F4FB}
-main{flex:1;min-height:0;position:relative;display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);grid-template-rows:minmax(0,.88fr) minmax(0,1fr);gap:12px;padding:12px max(1.4vw,16px)}
+main{flex:1;position:relative;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(280px,.66fr) minmax(500px,1fr);gap:12px;padding:12px max(1.4vw,16px)}
 .card{background:var(--card);border-radius:16px;display:flex;flex-direction:column;min-height:0;overflow:hidden;position:relative}
-.net{grid-column:1;grid-row:1}.zoom{grid-column:1;grid-row:2}
-.rcol{grid-column:2;grid-row:1/3;display:flex;flex-direction:column;gap:12px;min-height:0}
-.rcol .traces{flex:1}
-.cosc{flex:none}.cosc .fig{flex:none;height:clamp(172px,21vh,232px)}
 .hd{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 18px;padding:10px 18px 0}
 .hd h2{padding:0}.hd .cap{padding:0}
 h2{margin:0;padding:10px 18px 0;font:600 18px/1.2 'Space Grotesk',Inter,sans-serif;letter-spacing:-.01em}
@@ -45,7 +44,7 @@ h2 i,.cap i{font-family:Inter,serif}
 .hint b{color:var(--title)}
 .m{font-family:'STIX Two Math','Cambria Math','Times New Roman',serif;font-size:1.05em}
 #lens{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
-footer{background:var(--card);border-top:1px solid var(--line);padding:8px max(1.4vw,16px);display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+footer{position:sticky;bottom:0;z-index:2;background:var(--card);border-top:1px solid var(--line);padding:8px max(1.4vw,16px);display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
 .btn{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:#F6F4FB;color:var(--ink);display:grid;place-items:center;cursor:pointer;padding:0}
 .btn:hover{background:#EEEAF8}
 .btn:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
@@ -65,27 +64,17 @@ footer{background:var(--card);border-top:1px solid var(--line);padding:8px max(1
 .opt input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent);margin:0}
 select{font:inherit;font-size:16px;height:40px;border-radius:10px;border:1px solid var(--line);background:#F6F4FB;padding:0 8px;color:var(--ink)}
 @media (max-width:1100px){header{grid-template-columns:minmax(0,1fr)}}
-@media (min-width:1001px) and (max-height:859px){
-html,body{height:auto}
-main{grid-template-rows:310px 390px}
-footer{position:sticky;bottom:0;z-index:2}
-}
 @media (max-width:1000px){
-html,body{height:auto}
 main{display:flex;flex-direction:column}
-.net .fig{flex:none;aspect-ratio:2.3}
-.zoom .fig{flex:none;aspect-ratio:2.3}
-.traces .fig{flex:none;height:540px}
+.net .fig{flex:none;aspect-ratio:2.1}
+.syn .fig{flex:none;height:760px}
 #lens{display:none}
-footer{position:sticky;bottom:0;z-index:2}
 }
 @media (max-width:600px){
 h1{font-size:24px}
 .eq{font-size:15px;white-space:normal}
 .legend{grid-template-columns:minmax(0,1fr)}
-.net .fig{aspect-ratio:.8}
-.zoom .fig{aspect-ratio:.92}
-.traces .fig{height:500px}
+.net .fig{aspect-ratio:.68}
 footer{gap:6px 8px;padding:6px 12px}
 .scrub{flex-basis:100%;order:-1}
 .ticks{display:none}
@@ -99,9 +88,9 @@ select{height:36px}
 <body>
 <header>
   <div>
-    <h1>Hamiltonian echo learning, live</h1>
+    <h1>Hamiltonian echo learning: the learning</h1>
     <p class="eq" id="eqH" role="math" aria-label="H = one half sum over i of v i squared, plus one half sum over i j of W i j times rho of u i times rho of u j, plus sum over i of b i times rho of u i, plus sum over i k of B i k times rho of u i times x k of t"><i>H</i> = ½ Σ<sub><i>i</i></sub> <i>v<sub>i</sub></i><sup>2</sup> + ½ Σ<sub><i>ij</i></sub> <i>W<sub>ij</sub></i> <i>ρ</i>(<i>u<sub>i</sub></i>) <i>ρ</i>(<i>u<sub>j</sub></i>) <span id="bias">+ Σ<sub><i>i</i></sub> <i>b<sub>i</sub></i> <i>ρ</i>(<i>u<sub>i</sub></i>) </span><span class="inp">+ Σ<sub><i>ik</i></sub> <i>B<sub>ik</sub></i> <i>ρ</i>(<i>u<sub>i</sub></i>) <i>x<sub>k</sub></i>(<i>t</i>)</span></p>
-    <p class="sub"><span role="math" aria-label="du over dt = v, dv over dt = minus partial H over partial u, rho = tanh.">d<i>u</i>/d<i>t</i> = <i>v</i>, d<i>v</i>/d<i>t</i> = −∂<i>H</i>/∂<i>u</i>, <i>ρ</i> = tanh.</span> Inference from 0 to <i>T</i>, momentum flip <i>v</i> → −<i>v</i>, then the echo from <i>T</i> to 2<i>T</i> with the inputs replayed backward.</p>
+    <p class="sub"><span role="math" aria-label="du over dt = v, dv over dt = minus partial H over partial u, rho = tanh.">d<i>u</i>/d<i>t</i> = <i>v</i>, d<i>v</i>/d<i>t</i> = −∂<i>H</i>/∂<i>u</i>, <i>ρ</i> = tanh.</span> Inference from 0 to <i>T</i>, momentum flip <i>v</i> → −<i>v</i>, then the echo from <i>T</i> to 2<i>T</i> with the inputs replayed backward and the output <span id="subNudge">nudged toward its target</span>.</p>
   </div>
   <ul class="legend" aria-label="Legend">
     <li><svg viewBox="0 0 34 16" aria-hidden="true"><line x1="2" y1="8" x2="32" y2="8" stroke="#1A1B26" stroke-width="3"/></svg><span>inference</span></li>
@@ -109,7 +98,7 @@ select{height:36px}
     <li><svg viewBox="0 0 34 16" aria-hidden="true"><line x1="2" y1="8" x2="32" y2="8" stroke="#F52A65" stroke-width="3"/></svg><span>echo, nudged by the error</span></li>
     <li><svg viewBox="0 0 34 16" aria-hidden="true"><line x1="2" y1="4.5" x2="32" y2="4.5" stroke="#565F89" stroke-width="3"/><line x1="2" y1="12" x2="32" y2="12" stroke="#565F89" stroke-width="1.4" stroke-dasharray="4 3"/></svg><span>coupling <i>W<sub>ij</sub></i>: width |<i>W<sub>ij</sub></i>| / √(<i>W<sub>ii</sub>W<sub>jj</sub></i>), dashed if &lt; 0</span></li>
     <li><svg viewBox="0 0 34 16" aria-hidden="true"><line x1="3" y1="8" x2="32" y2="8" stroke="#1A1B26" stroke-width="2.6" stroke-dasharray="0.1 5" stroke-linecap="round"/></svg><span>free echo (no nudge): exact time-reversal</span></li>
-    <li><svg viewBox="0 0 34 16" aria-hidden="true"><circle cx="17" cy="8" r="4" fill="#FFFFFF" stroke="#1A1B26" stroke-width="1.2"/><circle cx="17" cy="8" r="6.6" fill="none" stroke="#F52A65" stroke-width="1.8"/></svg><span>output neuron, pink ring: nudge to its target</span></li>
+    <li><svg viewBox="0 0 34 16" aria-hidden="true"><circle cx="8" cy="8" r="4" fill="#FFFFFF" stroke="#1A1B26" stroke-width="1.2"/><circle cx="8" cy="8" r="6.6" fill="none" stroke="#F52A65" stroke-width="1.8"/><circle cx="24" cy="8" r="5" fill="#FFFFFF" stroke="#F52A65" stroke-width="1.6"/><line x1="15" y1="8" x2="19" y2="8" stroke="#F52A65" stroke-width="1.6"/></svg><span id="legNudge">nudge: the output is compared with its target <i>y</i> and fed back</span></li>
   </ul>
 </header>
 <main id="main">
@@ -117,22 +106,11 @@ select{height:36px}
     <div class="hd"><h2>Dense network</h2><p class="cap" id="capNet"></p></div>
     <div class="fig"><canvas id="cNet" aria-label="Network of neurons with input tapes"></canvas></div>
   </section>
-  <section class="card zoom" id="zoomCard">
-    <h2 id="zoomTitle">Zoom on one synapse</h2>
-    <div class="fig"><canvas id="cZoom" aria-label="Phase planes of the two neurons and their synapse"></canvas><div class="hint" id="hint" hidden><b><i>v</i> → −<i>v</i></b> momenta flipped. Press Space to run the echo.</div></div>
-    <p class="cap">Each neuron is an oscillator with activity <i>u</i> and momentum <i>v</i>. The flip mirrors its phase plane; the free echo runs back along the mirrored path.</p>
+  <section class="card syn" id="zoomCard">
+    <h2 id="zoomTitle">One synapse</h2>
+    <div class="fig" id="zoomFig"><canvas id="cZoom" aria-label="Phase planes of the two neurons, and the synapse between them: pre times post, the synaptic trace, and its gradient estimate against the exact BPTT gradient, over inference and echo"></canvas><div class="hint" id="hint" hidden><b><i>v</i> → −<i>v</i></b> momenta flipped. Press Space to run the echo.</div></div>
+    <p class="cap" id="capSyn"></p>
   </section>
-  <div class="rcol">
-    <section class="card traces">
-      <h2>One trace per synapse</h2>
-      <div class="fig"><canvas id="cTr" aria-label="Time traces over inference and echo"></canvas></div>
-      <p class="cap" id="capTr"></p>
-    </section>
-    <section class="card cosc" id="cosCard">
-      <div class="hd"><h2>HEL vs BPTT, step by step</h2><p class="cap" id="capCos"></p></div>
-      <div class="fig"><canvas id="cCos" aria-label="Top: cosine similarity, at each moment of the echo, between the HEL estimate accumulated so far and the exact BPTT gradient of the same last stretch of inference, over all 28 synapses. Bottom: the zoomed synapse alone, its gradient dL/dW45 so far, the HEL estimate under the exact BPTT value. The weight update is minus eta times this gradient, so the synaptic trace ends with the opposite sign."></canvas></div>
-    </section>
-  </div>
   <svg id="lens" aria-hidden="true"></svg>
 </main>
 <footer>
@@ -147,6 +125,6 @@ select{height:36px}
   <label class="opt"><input type="checkbox" id="pflip" checked> Pause at the flip</label>
 </footer>
 <script src="sim.js"></script>
-<script src="ui/app.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
