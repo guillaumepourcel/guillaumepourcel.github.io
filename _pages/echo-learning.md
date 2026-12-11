@@ -6,7 +6,7 @@ description: A Hamiltonian network that learns by running backward, live in your
 nav: true
 ---
 
-<p class="echo-lede">Inference from 0 to <i>T</i>, a momentum flip <i>v</i> → −<i>v</i>, then the echo from <i>T</i> to 2<i>T</i> with the inputs replayed backward and a small nudge on the output toward its target. Each synapse reads its gradient from its own trace. Below, the network, with the output's error fed back to it through a weak gain <i>ε</i>, and one synapse up close: its trace, and the contrastive trace (nudged minus free echo), which ends on −<i>ε</i> times the exact BPTT gradient. From <a href="https://openreview.net/forum?id=3ew4yPTGyN"><i>Echo learning enables biologically plausible temporal credit assignment</i></a> (Dauphin &amp; Pourcel, NeurIPS 2026).</p>
+<p class="echo-lede">Inference from 0 to <i>T</i>, a momentum flip <i>v</i> → −<i>v</i>, then the echo from <i>T</i> to 2<i>T</i> with the inputs replayed backward and a small nudge on the output toward its target. Each synapse reads its gradient from its own trace. From <a href="https://openreview.net/forum?id=3ew4yPTGyN"><i>Echo learning enables biologically plausible temporal credit assignment</i></a> (Dauphin &amp; Pourcel, NeurIPS 2026).</p>
 
 <div class="echo-frame">
   <iframe id="echo-live" src="{{ '/echo/live/index.html' | relative_url }}" title="Hamiltonian echo learning, live: the network with its nudge, and one synapse's trace against the BPTT gradient"></iframe>
