@@ -1,7 +1,7 @@
 /* HEL echo animation, the learning part on its own (tutorial/learning/; a copy of ../main/ui/app.js, changed here only):
    one time cursor drives the network, where the output is compared with its target and fed back through the gain eps,
-   and one synapse card: its two phase planes, and between them pre x post, the trace and the contrastive trace against
-   BPTT over [0, 2T]. Reads only the HELSim interface of SPEC.md. Also served by the website at echo/live/ (a copy). */
+   and one synapse card: its two phase planes, and between them pre x post and the trace over [0, 2T]; at 2T the gap
+   between the nudged and the free trace is the update, set beside BPTT. Reads only the HELSim interface of SPEC.md. Also served by the website at echo/live/ (a copy). */
 (() => {
 'use strict';
 const $ = id => document.getElementById(id);
@@ -148,7 +148,7 @@ function build(eps) {
   $('legNudge').innerHTML = `nudge: the output is compared with its target <i>y</i> and fed back as ${ns > 0 ? '−' : '+'}<i>ε</i>(<i>u</i> − <i>y</i>)`;
   $('capNet').innerHTML = `<i>x<sub>k</sub></i> drives input neuron <i>k</i>. In the echo the output ${ou} is compared with its target <i>y</i>, and the error is fed back to it alone as the weak force ${ns > 0 ? '−' : '+'}<i>ε</i>(${ou} − <i>y</i>)${epsOn !== null ? `, <i>ε</i> = ${+epsOn.toFixed(2)}` : ''}. The zoomed synapse ${wij} is hidden–hidden: the error reaches it only through <i>W</i>.`;
   P.dw = `${us < 0 ? '−' : ''}ΔW_${lab(pi)}${lab(pj)}`;
-  $('capSyn').innerHTML = `Each neuron is an oscillator (<i>u</i>, <i>v</i>); the flip mirrors its phase plane, and the free echo runs back along the mirrored path. The synapse integrates pre × post into its trace, <i>a</i><sub>${lab(pi)}${lab(pj)}</sub>(<i>t</i>) = ∫<sub>0</sub><sup><i>t</i></sup> <i>s</i> <i>ρ</i>(<i>u</i><sub>${lab(pi)}</sub>) <i>ρ</i>(<i>u</i><sub>${lab(pj)}</sub>) d<i>t</i>′, with <i>s</i> = ${ts > 0 ? '+' : '−'}1 during inference and ${ts > 0 ? '−' : '+'}1 during the echo: the free echo (dotted) brings it back to 0, the nudged echo ends <span class="m">∝</span> ${us < 0 ? '−' : ''}Δ${wij}. The bottom row is the contrastive trace <i>a</i> − <i>a</i><sup>0</sup>, nudged minus free echo: it starts at 0 at the flip, follows step by step the BPTT gradient of the same last stretch of inference (scaled by ${us > 0 ? '−' : ''}<i>ε</i>), and at 2<i>T</i> it is the trace's end value, ${us > 0 ? '−' : ''}<i>ε</i> ∂<i>L</i>/∂${wij} to first order in <i>ε</i>.`;
+  $('capSyn').innerHTML = `Each neuron is an oscillator (<i>u</i>, <i>v</i>); the flip mirrors its phase plane, and the free echo runs back along the mirrored path. The synapse integrates pre × post into its trace, <i>a</i><sub>${lab(pi)}${lab(pj)}</sub>(<i>t</i>) = ∫<sub>0</sub><sup><i>t</i></sup> <i>s</i> <i>ρ</i>(<i>u</i><sub>${lab(pi)}</sub>) <i>ρ</i>(<i>u</i><sub>${lab(pj)}</sub>) d<i>t</i>′, with <i>s</i> = ${ts > 0 ? '+' : '−'}1 during inference and ${ts > 0 ? '−' : '+'}1 during the echo: the free echo (dotted) brings it back to 0, the nudged echo ends <span class="m">∝</span> ${us < 0 ? '−' : ''}Δ${wij}. At 2<i>T</i> the gap between the two (the bracket) is the update, and it matches BPTT, ${us > 0 ? '−' : ''}<i>ε</i> ∂<i>L</i>/∂${wij}, to first order in <i>ε</i>.`;
   $('cNet').setAttribute('aria-label', `Network: input neurons ${P.inputs.map(lab).join(', ')} on the left, each driven by one input tape; hidden neurons ${P.hidden.map(lab).join(', ')} in the middle; output neuron ${oo} on the right, compared with its target and fed back through the gain epsilon.`);
   netGeom = null; synL = null; dirty = true; layoutLens();
 }
@@ -446,10 +446,9 @@ function layoutLens() {
 }
 
 /* ---------- one synapse: the two phase planes, and between them the synapse over time ---------- */
-/* Rows on one time axis [0, 2T]: pre x post, the synaptic trace a, and the contrastive trace a - a0 (nudged minus free
-   echo) for this synapse alone, over the echo: 0 at T, a(2T) at 2T. It is set against BPTT in trace units,
-   -updateSign eps x the BPTT gradient of the same last stretch of inference (sim.bpttRunSyn), and the exact end value
-   -updateSign eps dL/dW_ij; a(2T) = -updateSign eps dL/dW_ij + O(eps^2) (sim.js). */
+/* Rows on one time axis [0, 2T]: pre x post and the synaptic trace a. The free echo brings a back to 0, so at 2T the
+   gap between the nudged and the free trace is a(2T), the update; it is set beside BPTT in trace units,
+   -updateSign eps dL/dW_ij (sim.bpttRunSyn at the last frame); a(2T) = -updateSign eps dL/dW_ij + O(eps^2) (sim.js). */
 let zoomGeom = null, synL = null;
 const narrowView = matchMedia('(max-width:1000px)');
 function zoomLayout(W, H) {
@@ -473,7 +472,7 @@ function zoomLayout(W, H) {
 function zoomNeed(W) {
   if (W >= 900) return 440;
   const s = Math.min((W - 42) / 2, 300);
-  return Math.round(14 + 24 + s + 48 + 54 + 3 * 96 + 2 * 14 + 20 + 14);
+  return Math.round(14 + 24 + s + 48 + 54 + 2 * 120 + 14 + 20 + 14);
 }
 function synRows() {
   const i = lab(P.pi), j = lab(P.pj), us = (S.updateSign ?? 1) < 0 ? -1 : 1;
@@ -481,18 +480,14 @@ function synRows() {
   return [
     { key: 'pp', lab: 'pre × post', sub: `ρ(u_${i}) ρ(u_${j})`, wt: 0.9, lw: 1.8, fill: 1,
       inf: f => S.pp[f], ech: f => S.pp[f], free: f => S.pp0[f] },
-    { key: 'acc', lab: 'synaptic trace', sub: `a_${i}${j}(t)`, wt: 1.05, lw: 2.6,
+    { key: 'acc', lab: 'synaptic trace', sub: `a_${i}${j}(t)`, wt: 1.35, lw: 2.6, grad: kB ? kB * S.bpttRunSyn[P.nF - 1] : NaN,
       inf: f => S.acc[f], ech: f => S.acc[f], free: f => S.acc0[f] },
-    // the contrastive trace, in trace units; BPTT scaled into the same units by k = -updateSign eps (none without the nudge)
-    { key: 'hel', lab: 'contrastive trace', sub: 'a − a⁰ vs BPTT', wt: 1.05, lw: 2.6, echoOnly: 1,
-      ech: f => S.acc[f] - S.acc0[f], bptt: f => kB ? kB * S.bpttRunSyn[f] : NaN,
-      grad: kB ? kB * S.bpttRunSyn[P.nF - 1] : NaN, us },
   ];
 }
 function synGeom(W, H) {
   const g = zoomLayout(W, H), rows = synRows(), gap = 14, mc = document.createElement('canvas').getContext('2d');
   g.labW = Math.max(...rows.map(r => Math.max(mtext(mc, r.lab, 0, 0, { size: 14, weight: 600, measure: 1 }), mtext(mc, r.sub, 0, 0, { size: 12.5, measure: 1 })))) + 14;
-  g.x0 = g.M.x0 + g.labW + 12; g.x1 = g.M.x1;
+  g.x0 = g.M.x0 + g.labW + 12; g.x1 = g.M.x1 - 112;
   const tw = rows.reduce((s, r) => s + r.wt, 0), avail = g.rBot - g.rTop - gap * (rows.length - 1);
   let y = g.rTop;
   for (const r of rows) {
@@ -501,7 +496,7 @@ function synGeom(W, H) {
     const take = v => { if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } };
     for (let f = 0; f < P.nF; f++) {
       if (r.inf && f <= P.fF) take(r.inf(f));
-      if (f >= P.fF) { take(r.ech(f)); if (r.free) take(r.free(f)); if (r.bptt) take(r.bptt(f)); }
+      if (f >= P.fF) { take(r.ech(f)); if (r.free) take(r.free(f)); }
     }
     if (r.grad !== undefined) take(r.grad);   // NaN is skipped
     const pd = (hi - lo) * 0.12 || 0.1; r.lo = lo - pd; r.hi = hi + pd;
@@ -521,31 +516,6 @@ function buildSyn(W, H, d) {
     mtext(c, r.lab, g.M.x0, r.y + r.h / 2 - 17, { size: 14, weight: 600 });
     mtext(c, r.sub, g.M.x0, r.y + r.h / 2, { size: 12.5, color: C.muted });
   }
-  // the contrastive trace: BPTT's exact end value as a line over the echo, and a key in the empty inference half
-  const rh = g.rows[2], key = { size: 12.5, color: C.ink }, pe = rh.us > 0 ? '−' : '', wl = `∂L/∂W_${lab(P.pi)}${lab(P.pj)}`;
-  { if (Number.isFinite(rh.grad)) {
-      const y = rh.Y(rh.grad), up = y > rh.y + rh.h / 2;
-      c.strokeStyle = C.ink; c.globalAlpha = 0.55; c.lineWidth = 1.3; c.setLineDash([9, 5]); c.beginPath(); c.moveTo(xT, y); c.lineTo(g.x1, y); c.stroke(); c.setLineDash([]); c.globalAlpha = 1;
-      const eo = { size: 12.5, color: C.ink, weight: 600, halo: '#FBFAFE' }, el = `exact ${pe}ε ${wl} = ${rh.grad.toFixed(3)}`;
-      mtext(c, mtext(c, el, 0, 0, { ...eo, measure: 1 }) <= g.x1 - xT - 14 ? el : `exact ${rh.grad.toFixed(3)}`, xT + 8, y + (up ? -10 : 11), eo);
-    }
-    const kx = g.x0 + 12, ky = rh.y + 13, room = xT - g.x0 - 24;
-    const seg = (y2, col, lw, dash) => { c.strokeStyle = col; c.lineWidth = lw; c.lineCap = 'round'; c.setLineDash(dash); c.beginPath(); c.moveTo(kx, y2); c.lineTo(kx + 22, y2); c.stroke(); c.setLineDash([]); };
-    const fitT = (...ts) => ts.find(t => mtext(c, t, 0, 0, { ...key, weight: 600, measure: 1 }) + 30 <= room) || ts[ts.length - 1];
-    const k1 = P.on ? ['contrastive trace a − a⁰: nudged minus free echo', 'contrastive trace a − a⁰', 'a − a⁰'] : ['a − a⁰ = 0: without the nudge the two echoes coincide', 'a − a⁰ = 0 (nudge off)', 'a − a⁰ = 0'];
-    const k2 = [`BPTT, same last stretch of inference: ${pe}ε ∂L/∂W so far`, `BPTT so far, ${pe}ε ∂L/∂W`, 'BPTT so far'];
-    const k3 = [`full BPTT: ${pe}ε ${wl}`, `exact ${pe}ε ${wl}`, 'exact'];
-    if (room > 100) {
-      const rowsK = P.on ? [k1, k2, k3] : [k1];
-      const kw = Math.min(room, 30 + Math.max(...rowsK.map(o => mtext(c, fitT(...o), 0, 0, { ...key, weight: 600, measure: 1 }))) + 10);
-      c.fillStyle = '#FFFFFF'; c.strokeStyle = C.line; c.lineWidth = 1; c.beginPath(); c.roundRect(kx - 8, ky - 10, kw + 8, 20 + 17 * (rowsK.length - 1), 6); c.fill(); c.stroke();
-      seg(ky, P.on ? C.echo : C.zero, 2.6, []); mtext(c, fitT(...k1), kx + 30, ky, { ...key, color: P.on ? C.echo : C.muted, weight: 600 });
-      if (P.on) {
-        seg(ky + 17, C.ink, 2, [0.1, 4.4]); mtext(c, fitT(...k2), kx + 30, ky + 17, key);
-        seg(ky + 34, C.ink, 1.3, [9, 5]); mtext(c, fitT(...k3), kx + 30, ky + 34, key);
-      }
-    }
-  }
   c.strokeStyle = C.ink; c.lineWidth = 1.4; c.beginPath(); c.moveTo(xT, g.rows[0].y - 6); c.lineTo(xT, g.yAxis + 2); c.stroke();
   const ty = g.yAxis + 13;
   mtext(c, '0', g.x0, ty, { size: 13, align: 'center' });
@@ -556,11 +526,6 @@ function buildSyn(W, H, d) {
   c = dt.ctx; c.lineJoin = 'round'; c.lineCap = 'round';
   const series = (r, get, a, b) => { const o = []; for (let f = a; f <= b; f++) { const v = get(f); if (Number.isFinite(v)) o.push([g.X(f), r.Y(v)]); } return o; };
   for (const r of g.rows) {
-    if (r.echoOnly) {
-      if (P.on) { c.strokeStyle = C.ink; c.lineWidth = 2; c.setLineDash([0.1, 4.4]); polyline(c, series(r, r.bptt, fF, nF - 1)); c.setLineDash([]); }
-      c.strokeStyle = P.on ? C.echo : C.zero; c.lineWidth = r.lw; polyline(c, series(r, r.ech, fF, nF - 1));
-      continue;
-    }
     const inf = series(r, r.inf, 0, fF), eN = series(r, r.ech, fF, nF - 1), e0 = series(r, r.free, fF, nF - 1);
     if (r.fill) {
       const area = (pts, col, a) => { c.fillStyle = col; c.globalAlpha = a; c.beginPath(); c.moveTo(pts[0][0], r.Y(0)); pts.forEach(p => c.lineTo(p[0], p[1])); c.lineTo(pts[pts.length - 1][0], r.Y(0)); c.fill(); c.globalAlpha = 1; };
@@ -666,22 +631,11 @@ function drawRows(ctx, g) {
   const xp = g.X(f);
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, (f === fF && st.flipP < 1) ? xp - 1 : xp + 1, H); ctx.clip();
   ctx.drawImage(dt.c, 0, 0, W, H); ctx.restore();
-  // the cursor; in inference it stops above the HEL vs BPTT row, which starts at T (its key sits in that half)
-  const yc = f < fF ? g.rows[1].y + g.rows[1].h + 2 : g.yAxis + 2;
+  // the cursor
+  const yc = g.yAxis + 2;
   ctx.strokeStyle = C.accent; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(xp, g.rows[0].y - 6); ctx.lineTo(xp, yc); ctx.stroke();
   const col = echo && P.on ? C.echo : C.ink, vy = r => r.y + r.h / 2 + 17, vo = { size: 13, weight: 700 };
   for (const r of g.rows) {
-    if (r.echoOnly) {
-      if (!echo) continue;
-      const h = r.ech(f), b = r.bptt(f);
-      if (Number.isFinite(b)) { ctx.beginPath(); ctx.arc(xp, r.Y(b), 5.5, 0, 2 * Math.PI); ctx.strokeStyle = C.ink; ctx.lineWidth = 1.8; ctx.stroke(); }
-      ctx.beginPath(); ctx.arc(xp, r.Y(h), end ? 6 : 4, 0, 2 * Math.PI); ctx.fillStyle = P.on ? C.echo : C.zero; ctx.fill();
-      if (P.on) {
-        mtext(ctx, `BPTT ${Number.isFinite(b) ? fx(b, 3) : '–'}`, g.M.x0, vy(r), { ...vo, color: C.ink, weight: 600 });
-        mtext(ctx, `a − a⁰ ${fx(h, 3)}`, g.M.x0, vy(r) + 16, { ...vo, color: C.echo });
-      } else mtext(ctx, 'nudge off: 0', g.M.x0, vy(r), { size: 12.5, color: C.muted, weight: 600 });
-      continue;
-    }
     if (echo) {
       const v0 = r.free(f);
       dot(ctx, xp, r.Y(v0), C.ink, false, 4);
@@ -691,8 +645,14 @@ function drawRows(ctx, g) {
     }
     const v = echo ? (P.on ? r.ech(f) : r.free(f)) : r.inf(f);
     const vw = mtext(ctx, fx(v, r.key === 'acc' ? 3 : 2), g.M.x0, vy(r), { ...vo, color: col });
-    if (r.key === 'acc' && end)   // the trace's end value is the weight update
-      mtext(ctx, P.on ? `∝ ${P.dw}` : 'back to 0', g.M.x0 + vw + 8, vy(r), { size: 13, weight: 700, color: P.on ? C.echo : C.ink });
+    if (r.key === 'acc' && end && !P.on) mtext(ctx, 'back to 0', g.M.x0 + vw + 8, vy(r), { size: 13, weight: 700, color: C.ink });
+    if (r.key === 'acc' && end && P.on) {   // the gap between the free trace (back to 0) and the nudged one is the update
+      const x = g.x1 + 12, y0 = r.Y(0), y1 = r.Y(v), m = (y0 + y1) / 2;
+      ctx.strokeStyle = C.echo; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(x - 4, y0); ctx.lineTo(x + 3, y0); ctx.lineTo(x + 3, y1); ctx.lineTo(x - 4, y1); ctx.stroke();
+      mtext(ctx, 'gap = update', x + 11, m - 17, { size: 13, weight: 700, color: C.echo });
+      mtext(ctx, fx(v, 3), x + 11, m, { size: 13, weight: 700, color: C.echo });
+      if (Number.isFinite(r.grad)) mtext(ctx, `BPTT: ${fx(r.grad, 3)}`, x + 11, m + 17, { size: 13, weight: 600, color: C.ink });
+    }
   }
 }
 

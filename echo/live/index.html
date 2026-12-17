@@ -11,8 +11,8 @@
 /* The learning part of the HEL animation on its own (tutorial session; derived from ../main/, which stays untouched).
    PICTURE dense network read left to right (input tapes -> input neurons | hidden, zoomed pair in the middle | output,
    compared with its target and fed back through the gain eps); below it one synapse card: the two (u, v) phase planes
-   on the sides, and between them the synapse with its pre x post, its trace, and the trace's gradient estimate against
-   the exact BPTT gradient, all over [0, 2T].
+   on the sides, and between them the synapse with its pre x post and its trace over [0, 2T]; at 2T the gap between
+   the nudged and the free trace is the update, set beside BPTT.
    COLOUR Tokyo Night light as on the poster: lilac ground, white cards, dark header, ink inference, pink echo, purple accent
    TYPE Space Grotesk headings + Inter text
    LAYOUT laptop: header band, network card full width, synapse card full width below it (lens connector straight down),
@@ -108,7 +108,7 @@ select{height:36px}
   </section>
   <section class="card syn" id="zoomCard">
     <h2 id="zoomTitle">One synapse</h2>
-    <div class="fig" id="zoomFig"><canvas id="cZoom" aria-label="Phase planes of the two neurons, and the synapse between them: pre times post, the synaptic trace, and its gradient estimate against the exact BPTT gradient, over inference and echo"></canvas><div class="hint" id="hint" hidden><b><i>v</i> → −<i>v</i></b> momenta flipped. Press Space to run the echo.</div></div>
+    <div class="fig" id="zoomFig"><canvas id="cZoom" aria-label="Phase planes of the two neurons, and the synapse between them: pre times post and the synaptic trace, over inference and echo; at the end, the gap between the nudged and the free trace is the update, shown beside BPTT"></canvas><div class="hint" id="hint" hidden><b><i>v</i> → −<i>v</i></b> momenta flipped. Press Space to run the echo.</div></div>
     <p class="cap" id="capSyn"></p>
   </section>
   <svg id="lens" aria-hidden="true"></svg>
