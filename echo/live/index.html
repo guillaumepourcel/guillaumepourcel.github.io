@@ -11,8 +11,8 @@
 /* The learning part of the HEL animation on its own (tutorial session; derived from ../main/, which stays untouched).
    PICTURE dense network read left to right (input tapes -> input neurons | hidden, zoomed pair in the middle | output,
    compared with its target and fed back through the gain eps); below it one synapse card: the two (u, v) phase planes
-   on the sides, and between them the synapse with its pre x post and its trace over [0, 2T]; at 2T the gap between
-   the nudged and the free trace is the update, set beside BPTT.
+   on the sides, and between them the synapse with its pre x post and its trace over [-T, T]; the trace's value at T,
+   the integral itself, is the update, set beside BPTT.
    COLOUR Tokyo Night light as on the poster: lilac ground, white cards, dark header, ink inference, pink echo, purple accent
    TYPE Space Grotesk headings + Inter text
    LAYOUT laptop: header band, network card full width, synapse card full width below it (lens connector straight down),
@@ -90,7 +90,7 @@ select{height:36px}
   <div>
     <h1>Hamiltonian echo learning: the learning</h1>
     <p class="eq" id="eqH" role="math" aria-label="H = one half sum over i of v i squared, plus one half sum over i j of W i j times rho of u i times rho of u j, plus sum over i of b i times rho of u i, plus sum over i k of B i k times rho of u i times x k of t"><i>H</i> = ½ Σ<sub><i>i</i></sub> <i>v<sub>i</sub></i><sup>2</sup> + ½ Σ<sub><i>ij</i></sub> <i>W<sub>ij</sub></i> <i>ρ</i>(<i>u<sub>i</sub></i>) <i>ρ</i>(<i>u<sub>j</sub></i>) <span id="bias">+ Σ<sub><i>i</i></sub> <i>b<sub>i</sub></i> <i>ρ</i>(<i>u<sub>i</sub></i>) </span><span class="inp">+ Σ<sub><i>ik</i></sub> <i>B<sub>ik</sub></i> <i>ρ</i>(<i>u<sub>i</sub></i>) <i>x<sub>k</sub></i>(<i>t</i>)</span></p>
-    <p class="sub"><span role="math" aria-label="du over dt = v, dv over dt = minus partial H over partial u, rho = tanh.">d<i>u</i>/d<i>t</i> = <i>v</i>, d<i>v</i>/d<i>t</i> = −∂<i>H</i>/∂<i>u</i>, <i>ρ</i> = tanh.</span> Inference from 0 to <i>T</i>, momentum flip <i>v</i> → −<i>v</i>, then the echo from <i>T</i> to 2<i>T</i> with the inputs replayed backward and the output <span id="subNudge">nudged toward its target</span>.</p>
+    <p class="sub"><span role="math" aria-label="du over dt = v, dv over dt = minus partial H over partial u, rho = tanh.">d<i>u</i>/d<i>t</i> = <i>v</i>, d<i>v</i>/d<i>t</i> = −∂<i>H</i>/∂<i>u</i>, <i>ρ</i> = tanh.</span> Inference from −<i>T</i> to 0, momentum flip <i>v</i> → −<i>v</i> at 0, then the echo from 0 to <i>T</i> with the inputs replayed backward and the output <span id="subNudge">nudged toward its target</span>.</p>
   </div>
   <ul class="legend" aria-label="Legend">
     <li><svg viewBox="0 0 34 16" aria-hidden="true"><line x1="2" y1="8" x2="32" y2="8" stroke="#1A1B26" stroke-width="3"/></svg><span>inference</span></li>
@@ -108,7 +108,7 @@ select{height:36px}
   </section>
   <section class="card syn" id="zoomCard">
     <h2 id="zoomTitle">One synapse</h2>
-    <div class="fig" id="zoomFig"><canvas id="cZoom" aria-label="Phase planes of the two neurons, and the synapse between them: pre times post and the synaptic trace, over inference and echo; at the end, the gap between the nudged and the free trace is the update, shown beside BPTT"></canvas><div class="hint" id="hint" hidden><b><i>v</i> → −<i>v</i></b> momenta flipped. Press Space to run the echo.</div></div>
+    <div class="fig" id="zoomFig"><canvas id="cZoom" aria-label="Phase planes of the two neurons, and the synapse between them: pre times post and the synaptic trace, over inference and echo; at the end, the trace's value, the integral itself, is the update, shown beside BPTT"></canvas><div class="hint" id="hint" hidden><b><i>v</i> → −<i>v</i></b> momenta flipped. Press Space to run the echo.</div></div>
     <p class="cap" id="capSyn"></p>
   </section>
   <svg id="lens" aria-hidden="true"></svg>
@@ -118,7 +118,7 @@ select{height:36px}
   <button class="btn" id="restart" aria-label="Restart" title="Restart (Home)"><svg viewBox="0 0 20 20"><path d="M10 3a7 7 0 1 1-6.6 9.3l1.9-.6A5 5 0 1 0 10 5v3L5.5 4 10 0z"/></svg></button>
   <button class="btn" id="back" aria-label="Step back" title="Step back (←, Shift for 10)"><svg viewBox="0 0 20 20"><path d="M4 3h2.5v14H4zM16.5 3.5v13L7.5 10z"/></svg></button>
   <button class="btn" id="fwd" aria-label="Step forward" title="Step forward (→, Shift for 10)"><svg viewBox="0 0 20 20"><path d="M13.5 3H16v14h-2.5zM3.5 3.5v13l9-6.5z"/></svg></button>
-  <div class="scrub"><input type="range" id="scrub" min="0" max="100" step="1" value="0" aria-label="Time"><div class="ticks"><span style="left:0;transform:none">0</span><span style="left:50%"><i>T</i></span><span style="right:0;transform:none">2<i>T</i></span></div></div>
+  <div class="scrub"><input type="range" id="scrub" min="0" max="100" step="1" value="0" aria-label="Time"><div class="ticks"><span style="left:0;transform:none">−<i>T</i></span><span style="left:50%">0</span><span style="right:0;transform:none"><i>T</i></span></div></div>
   <div class="read"><output id="time">t = 0.00</output><span class="chip" id="phase">inference</span></div>
   <label class="opt"><span class="sl">Speed</span> <select id="speed" aria-label="Speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
   <label class="opt"><input type="checkbox" id="nudge" checked> Nudge <span id="epsv"></span></label>
